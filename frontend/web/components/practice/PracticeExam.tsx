@@ -1,5 +1,6 @@
 "use client";
 
+import { clearKeptChat } from "@/components/planner/keep";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft } from "lucide-react";
 import type { PageName } from "@/components/hud/HudKit";
@@ -75,14 +76,28 @@ function mixOf(count: number, label: string | undefined): ExamPlan["mix"] {
  * summary with its plan already chosen (6 questions, balanced, every style, untimed) — the student can still edit any
  * row — and its questions are written from `plan.source`. `subtopics` are the lecture's board titles.
  */
-export type PracticePreset = { plan: ExamPlan; subtopics?: string[] };
+/** `fromChat`: planned in the chat planner (docs/chat-planner.md), not a sheet on a lecture just watched. */
+export type PracticePreset = { plan: ExamPlan; subtopics?: string[]; fromChat?: boolean };
+
+/** The difficulty label whose shares are nearest this mix (the summary shows the mix the plan asked for). */
+function difficultyOfMix(mix: ExamPlan["mix"]): string {
+  const n = mix.easy + mix.medium + mix.hard || 1;
+  let best = "Balanced";
+  let gap = Infinity;
+  for (const [label, [e, m, h]] of Object.entries(SHARES)) {
+    const d = Math.abs(mix.easy / n - e) + Math.abs(mix.medium / n - m) + Math.abs(mix.hard / n - h);
+    if (d < gap) { gap = d; best = label; }
+  }
+  return best;
+}
 
 function presetAnswers(plan: ExamPlan): Partial<Record<StepId, string[]>> {
   return {
     level: [plan.level],
     topics: plan.subtopics.length ? plan.subtopics : [EVERYTHING],
     count: [`${plan.count} questions`],
-    difficulty: ["Balanced"],
+    // The plan's own mix, not always "Balanced" (QA 2026-11-29: "mostly hard" came back as Balanced 2/2/2).
+    difficulty: [difficultyOfMix(plan.mix)],
     styles: plan.styles.map((st) => STYLE_LABEL[st]),
     time: [plan.minutes ? `${plan.minutes}` : "Untimed"],
   };
@@ -221,6 +236,8 @@ export function PracticeExam({ topic, go, onDone, preset, onReview }: {
   }
 
   async function start() {
+    // The test the chat planned has started: its kept chat is done (components/planner/keep.ts).
+    if (preset?.fromChat) clearKeptChat();
     const p = buildPlan();
     setPlan(p);
     setPhase("writing");
@@ -334,7 +351,7 @@ export function PracticeExam({ topic, go, onDone, preset, onReview }: {
   if (phase === "summary") {
     const p = buildPlan();
     const rows: Array<{ id: StepId | null; label: string; value: string }> = [
-      ...(p.source ? [{ id: null, label: p.source.kind === "course" ? "From your course lesson" : "From your lecture", value: p.source.title }] : []),
+      ...(p.source ? [{ id: null, label: p.source.kind === "course" ? "From your course lesson" : preset?.fromChat ? "From your file" : "From your lecture", value: p.source.title }] : []),
       { id: "level", label: "Exam and level", value: p.level },
       { id: "topics", label: "Topics", value: p.subtopics.length ? p.subtopics.join(", ") : `All of ${topic}` },
       { id: "count", label: "Questions", value: `${p.count} questions · ${answers.difficulty?.[0] ?? "Balanced"} (${p.mix.easy} easy, ${p.mix.medium} medium, ${p.mix.hard} hard)` },
@@ -350,7 +367,7 @@ export function PracticeExam({ topic, go, onDone, preset, onReview }: {
             <span className="truncate font-[family-name:var(--font-hud-mono)] text-[0.6875rem] uppercase tracking-[0.1em] text-[var(--hud-text-faint)]">{preset ? "Practice sheet" : "Practice test"} · {topic}</span>
           </div>
           <h2 className="beat-fade-in font-display text-balance text-[2.1rem] leading-[1.1] tracking-[-0.01em] text-[var(--hud-text)] sm:text-[2.7rem]">{preset ? "Your practice sheet" : "Your test"}</h2>
-          {preset && <p className="beat-fade-in mt-3 text-[1rem] leading-relaxed text-[var(--hud-text-dim)]">Exam-style questions on what you just learned: easy, medium and hard. Answer the long ones on paper, then scan your pages with your phone and Aria marks them.</p>}
+          {preset && <p className="beat-fade-in mt-3 text-[1rem] leading-relaxed text-[var(--hud-text-dim)]">{preset.fromChat ? "Your test, as we planned it. Check it, then start. Answer the long ones on paper, then scan your pages with your phone and Aria marks them." : "Exam-style questions on what you just learned: easy, medium and hard. Answer the long ones on paper, then scan your pages with your phone and Aria marks them."}</p>}
           <section className="beat-fade-in mt-8 overflow-hidden rounded-[14px] border border-[var(--hud-line)] bg-[var(--hud-surface)]" aria-label="Test plan">
             <dl className="divide-y divide-[var(--hud-line)]">
               {rows.map((r) => (

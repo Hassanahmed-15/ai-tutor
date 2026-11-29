@@ -13,6 +13,7 @@
  * This is not state anyone should subscribe to. It exists for exactly one hop.
  */
 import type { CurriculumLessonRequest } from "@/lib/curriculum/lessonSpec";
+import type { PlannerResult } from "@/lib/planner/types";
 
 export type PendingBrief = {
   topic: string;
@@ -31,6 +32,12 @@ export type PendingBrief = {
    * board per mistake, built straight from these (lib/practiceReview.ts), with no planning questions.
    */
   review?: PracticeReview;
+  /**
+   * A lesson planned in the chat planner (components/planner, docs/chat-planner.md): everything the planning cards
+   * would have asked is settled, so the builder skips them — straight to the outline (typed or reference) or the
+   * build (strict). A file's parse is fetched from /api/planner/attach/[id].
+   */
+  planned?: PlannerResult;
 };
 
 export type PracticeMistake = {

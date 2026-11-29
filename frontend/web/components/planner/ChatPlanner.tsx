@@ -1,0 +1,425 @@
+"use client";
+
+/**
+ * THE CHAT PLANNER (docs/chat-planner.md "Client"): one chat, like Claude's, for planning every lesson and practice
+ * test. Aria's words on the left with Dot and the teacher's name, the student's on the right; her one interactive
+ * piece (answer chips, the upload card, the plan card) under her latest message; the plan strip and the composer
+ * (📎 file, 📱 phone QR, mic, send) at the bottom; "Start now" always there.
+ *
+ * The worksheet is the server's: every turn sends PlannerTurnRequest and takes the slots back as they come. `turn`
+ * and `attach` are injectable (default: POST /api/planner/turn and /api/planner/attach), so /planner-lab runs it on
+ * a scripted mock for free.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
+import { ArrowLeft, ArrowUp, Paperclip, RotateCcw, Smartphone } from "lucide-react";
+import { DotAvatar } from "@/components/avatar/DotAvatar";
+import { PhoneCapturePanel } from "@/components/upload/PhoneCapturePanel";
+import { VoicePromptButton } from "@/components/upload/VoicePromptButton";
+import type { CapturedDocument } from "@/lib/pendingBrief";
+import { teacherOf } from "@/lib/teachers";
+import { voiceChoice } from "@/lib/voiceChoice";
+import { defaultAttach, defaultTurn } from "./api";
+import { AriaText, AttachmentChip, OptionsPiece, PlanStrip, ReadyPiece, ThinkingDots, UploadPiece, type PendingUpload } from "./pieces";
+import { attachmentKindOf, buildTurnRequest, changePrompt, greetingFor, plannerTranscript, stripChips, type StripChip } from "./strip";
+import type { AttachFn, AttachInput, Attachment, PlannerMessage, PlannerMode, PlannerResult, PlannerSlots, PlannerTurnRequest, PlannerUi, TurnFn } from "./types";
+
+export type PhonePanelProps = { onClose: () => void; onDocument: (doc: CapturedDocument) => void; purpose?: "lesson" | "answers" };
+
+export type ChatPlannerProps = {
+  mode: PlannerMode;
+  /** The student's first words (the home page's box): sent at once as their first turn. */
+  initialText?: string;
+  /** A file already chosen (or already attached) before the chat opened. */
+  initialAttachment?: Attachment | AttachInput;
+  onReady: (result: PlannerResult) => void;
+  onExit: () => void;
+  turn?: TurnFn;
+  attach?: AttachFn;
+  /** learnerBasics from the page, passed through on every turn. */
+  learner?: unknown;
+  /** The phone QR panel (default: the real PhoneCapturePanel; the lab passes a fake). */
+  PhonePanel?: ComponentType<PhonePanelProps>;
+  /** The header's title; default "Plan your lesson" / "Plan your practice". */
+  title?: string;
+  /** A chat kept from before (Back from the outline or the practice sheet, a reload): it carries on from there. */
+  saved?: SavedChat;
+  /** Every change of the chat, for the page to keep (sessionStorage). */
+  onSave?: (chat: SavedChat) => void;
+};
+
+/** The chat as kept between visits: its messages, the plan and the files. */
+export type SavedChat = { messages: Array<{ id: string; role: "student" | "aria"; text: string; ui?: PlannerUi; file?: Pick<Attachment, "name" | "kind" | "pageCount" | "title">; speaker?: string }>; slots: PlannerSlots; attachments: Attachment[] };
+
+type Msg = {
+  id: string;
+  role: "student" | "aria";
+  text: string;
+  ui?: PlannerUi;
+  /** Student: the file sent with this message. */
+  file?: Pick<Attachment, "name" | "kind" | "pageCount" | "title">;
+  /** Aria: the reveal has finished (or never ran), so her ui piece may show. */
+  revealed?: boolean;
+  /** Aria: reveal this one word by word. */
+  animate?: boolean;
+  /** Aria: the teacher's name when she said it (a later teacher choice never relabels old messages). */
+  speaker?: string;
+};
+
+const ACCEPT = ".pdf,.pptx,.ppt,image/*";
+let seq = 0;
+const nid = (p: string) => `${p}-${Date.now().toString(36)}-${++seq}`;
+
+function isAttachment(x: unknown): x is Attachment {
+  return Boolean(x) && typeof x === "object" && typeof (x as Attachment).id === "string" && typeof (x as Attachment).kind === "string" && !(typeof File !== "undefined" && x instanceof File);
+}
+
+export function ChatPlanner({ mode, initialText, initialAttachment, onReady, onExit, turn = defaultTurn, attach = defaultAttach, learner, PhonePanel = PhoneCapturePanel, title, saved, onSave }: ChatPlannerProps) {
+  const [messages, setMessages] = useState<Msg[]>(() => (saved?.messages ?? []).map((m) => ({ ...m, revealed: true, animate: false })));
+  const [slots, setSlots] = useState<PlannerSlots>(() => saved?.slots ?? { mode });
+  const [attachments, setAttachments] = useState<Attachment[]>(() => saved?.attachments ?? []);
+  // The "Other…" chip asks for their own words: the box says so (QA 2026-11-29).
+  const [otherHint, setOtherHint] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<{ error: string; request: PlannerTurnRequest; startNow: boolean } | null>(null);
+  const [draft, setDraft] = useState("");
+  const [pending, setPending] = useState<PendingUpload | null>(null);
+  const [cardUpload, setCardUpload] = useState<PendingUpload | null>(null);
+  const [phone, setPhone] = useState<null | "composer" | "card">(null);
+  const [announce, setAnnounce] = useState("");
+  const [voice, setVoice] = useState<string | null>(null);
+
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const fileTarget = useRef<"composer" | "card">("composer");
+  const endRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const started = useRef(false);
+  // The latest state for async callbacks (a turn can land after more state changed).
+  const live = useRef({ messages, slots, attachments, learner });
+  live.current = { messages, slots, attachments, learner };
+
+  useEffect(() => {
+    setVoice(voiceChoice());
+    const on = () => setVoice(voiceChoice());
+    window.addEventListener("aria:voice-changed", on);
+    return () => window.removeEventListener("aria:voice-changed", on);
+  }, []);
+  // A practice test has no teacher (QA 2026-11-29: "Kai" in practice planning): Aria plans it.
+  const teacher = teacherOf(mode === "practice" ? "aria" : slots.teacher ?? voice);
+
+  const latestAria = useMemo(() => [...messages].reverse().find((m) => m.role === "aria"), [messages]);
+  const lastIsAria = messages[messages.length - 1]?.role === "aria";
+  const activeUi = lastIsAria && latestAria?.revealed && !busy ? latestAria.ui : undefined;
+  const isReady = latestAria?.ui?.kind === "ready";
+  const askedUpload = latestAria?.ui?.kind === "upload" ? latestAria.ui : undefined;
+  const phonePurpose: "lesson" | "answers" = mode === "practice" && askedUpload?.purpose === "answers" ? "answers" : "lesson";
+  const askedUploadRef = useRef(askedUpload);
+  askedUploadRef.current = askedUpload;
+
+  const scrollDown = useCallback((smooth = true) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 240;
+    if (near || !smooth) endRef.current?.scrollIntoView({ block: "end", behavior: smooth && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "smooth" : "auto" });
+  }, []);
+  useEffect(() => scrollDown(false), [messages.length, busy, scrollDown]);
+  // Her answer chips or cards appear after the words: bring them into view.
+  useEffect(() => {
+    if (activeUi) requestAnimationFrame(() => endRef.current?.scrollIntoView({ block: "end", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }));
+  }, [activeUi]);
+
+  const result = useCallback((s: PlannerSlots): PlannerResult => ({ slots: s, attachments: live.current.attachments, transcript: plannerTranscript(live.current.messages.map((m) => ({ role: m.role, text: m.text })), teacherOf(mode === "practice" ? "aria" : s.teacher ?? voiceChoice()).name) }), [mode]);
+
+  const run = useCallback(
+    async (request: PlannerTurnRequest) => {
+      setBusy(true);
+      setFailed(null);
+      try {
+        const res = await turn(request);
+        setSlots(res.slots);
+        // The server re-read an attachment (a practice example's excerpt): its list replaces ours.
+        if (res.attachments?.length) setAttachments(res.attachments);
+        const reply = res.reply?.trim() || (res.ui?.kind === "ready" ? "Here's the plan." : "");
+        const speaker = teacherOf(mode === "practice" ? "aria" : res.slots.teacher ?? voiceChoice()).name;
+        setMessages((m) => [...m, { id: nid("a"), role: "aria", text: reply, ui: res.ui, animate: true, revealed: !reply, speaker }]);
+        setAnnounce(`${teacherOf(mode === "practice" ? "aria" : res.slots.teacher ?? voiceChoice()).name}: ${reply}`);
+        // "Start now" means start: the plan card still shows, and the page builds at once.
+        if (request.message.startNow && res.ui?.kind === "ready") onReady(result(res.slots));
+      } catch (e) {
+        setFailed({ error: e instanceof Error ? e.message : "Something went wrong.", request, startNow: Boolean(request.message.startNow) });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [turn, onReady, result],
+  );
+
+  /** One student turn: their bubble (unless it is a silent Start now), then the request. */
+  const send = useCallback(
+    (message: PlannerMessage, shown: string, extra?: { add?: Attachment; file?: Msg["file"] }) => {
+      const { messages: prev, slots: s, attachments: atts, learner: lr } = live.current;
+      const nextAtts = extra?.add && !atts.some((a) => a.id === extra.add!.id) ? [...atts, extra.add] : atts;
+      if (nextAtts !== atts) setAttachments(nextAtts);
+      if (shown || extra?.file) setMessages((m) => [...m, { id: nid("s"), role: "student", text: shown, file: extra?.file }]);
+      const request = buildTurnRequest({ slots: s, attachments: nextAtts, history: prev.map((m) => ({ role: m.role, text: m.text })), message, learner: lr, rememberedTeacher: voiceChoice() });
+      void run(request);
+    },
+    [run],
+  );
+
+  const upload = useCallback(
+    async (input: AttachInput, target: "composer" | "card", purpose?: Attachment["purpose"], opts: { text?: string; autoSend?: boolean } = {}) => {
+      const name = input instanceof File ? input.name : input.name ?? "Phone photos";
+      const kind = input instanceof File ? attachmentKindOf(input.name, input.type) : "photos";
+      const localId = nid("u");
+      const set = target === "card" ? setCardUpload : setPending;
+      set({ localId, name, kind, progress: 0.02 });
+      try {
+        const a = await attach(input, { purpose, onProgress: (p) => set((u) => (u && u.localId === localId ? { ...u, progress: Math.max(u.progress, p) } : u)) });
+        const att: Attachment = { ...a, purpose: a.purpose ?? purpose };
+        const done: PendingUpload = { localId, name: att.name || name, kind: att.kind, progress: 1, attachment: att };
+        // The upload card asked for it, so it goes at once; the composer's waits for Send (unless Aria asked).
+        // Phone photos go at once too (QA 2026-11-29: after Done they sat in the box with nothing saying "Send"), with
+        // whatever was typed; so does the home page's file, with the words typed beside it.
+        if (target === "card" || opts.autoSend || (askedUploadRef.current && !textRef.current?.value.trim())) {
+          set(null);
+          const words = (opts.text ?? (opts.autoSend ? textRef.current?.value ?? "" : "")).trim();
+          if (opts.autoSend && !opts.text) setDraft("");
+          send({ text: words, attachmentId: att.id }, words, { add: att, file: { name: done.name, kind: done.kind, pageCount: att.pageCount, title: att.title } });
+        } else set((u) => (u && u.localId === localId ? done : u));
+      } catch (e) {
+        set((u) => (u && u.localId === localId ? { ...u, error: e instanceof Error ? e.message : "That file could not be read." } : u));
+      }
+    },
+    [attach, send],
+  );
+  // The first message: the page's text (and file) as the student's first turn, or Aria's greeting.
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    // A kept chat carries on: nothing is sent again.
+    if (saved?.messages.length) return;
+    const text = initialText?.trim() ?? "";
+    if (initialAttachment && isAttachment(initialAttachment)) {
+      send({ text, attachmentId: initialAttachment.id }, text, { add: initialAttachment, file: initialAttachment });
+    } else if (initialAttachment) {
+      // The words typed beside the home page's file go WITH it (QA 2026-11-29: they sat unsent in the box).
+      void upload(initialAttachment as AttachInput, "card", undefined, { text });
+    } else if (text) {
+      send({ text }, text);
+    } else {
+      setMessages([{ id: nid("a"), role: "aria", text: greetingFor(mode), animate: true }]);
+      setAnnounce(greetingFor(mode));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on open
+  }, []);
+
+  // The chat is kept (QA 2026-11-29: Back from the outline, or a reload, lost the whole plan).
+  useEffect(() => {
+    if (!onSave || !messages.length) return;
+    onSave({ messages: messages.map(({ id, role, text, ui, file, speaker }) => ({ id, role, text, ...(ui ? { ui } : {}), ...(file ? { file } : {}), ...(speaker ? { speaker } : {}) })), slots, attachments });
+  }, [messages, slots, attachments, onSave]);
+
+  // The box grows with what is typed (to a limit, then it scrolls).
+  useEffect(() => {
+    const el = textRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+  }, [draft]);
+
+  const canSend = !busy && (Boolean(draft.trim()) || Boolean(pending?.attachment)) && !(pending && !pending.attachment && !pending.error);
+  const submit = () => {
+    if (!canSend) return;
+    const text = draft.trim();
+    const att = pending?.attachment;
+    setDraft("");
+    setPending(null);
+    setOtherHint(false);
+    send({ text, attachmentId: att?.id }, text, att ? { add: att, file: att } : undefined);
+    textRef.current?.focus();
+  };
+  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      submit();
+    }
+  };
+
+  const focusBox = (text?: string) => {
+    // Focus NOW, in the tap itself, so typing straight away lands in the box (QA 2026-11-29: words typed right after
+    // tapping a plan chip were lost and only "Change topic:" was sent); words already there are kept after the prefix.
+    textRef.current?.focus();
+    if (text !== undefined) setDraft((d) => (d.startsWith(text) ? d : `${text}${d.trim()}`));
+    requestAnimationFrame(() => {
+      const el = textRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    });
+  };
+
+  /** A tapped chip, with what its question settles and every chip it offered, so code saves the answer itself. */
+  const choose = (values: string[], labels: string[], ui?: Extract<PlannerUi, { kind: "options" }>) => {
+    const known = ui?.about === "known";
+    // A file waiting in the box goes with the answer (QA 2026-11-29: she then asked for pages already attached).
+    const att = pending?.attachment;
+    if (att) setPending(null);
+    send({
+      text: labels.join(", "),
+      choice: known ? labels : values,
+      ...(ui?.about ? { about: ui.about, offered: ui.options.map((o) => (known ? o.label : o.value ?? o.label)) } : {}),
+      ...(att ? { attachmentId: att.id } : {}),
+    }, labels.join(", "), att ? { add: att, file: att } : undefined);
+  };
+  const startNow = () => {
+    if (busy) return;
+    if (isReady && lastIsAria) onReady(result(live.current.slots));
+    else send({ text: "Start now", startNow: true }, "Start now");
+  };
+  const startFromCard = () => onReady(result(live.current.slots));
+
+  const pickFile = (target: "composer" | "card") => {
+    fileTarget.current = target;
+    fileRef.current?.click();
+  };
+  const onFile = (f: File | undefined) => {
+    if (!f) return;
+    void upload(f, fileTarget.current, askedUpload?.purpose);
+  };
+  const onPhoneDoc = (doc: CapturedDocument) => {
+    const target = phone ?? "composer";
+    setPhone(null);
+    if (!doc.documentId) {
+      (target === "card" ? setCardUpload : setPending)({ localId: nid("u"), name: doc.fileName ?? "Phone photos", kind: "photos", progress: 0, error: "Those photos could not be kept. Try again." });
+      return;
+    }
+    void upload({ documentId: doc.documentId, name: doc.fileName ?? undefined, pageCount: doc.pageCount, parse: doc }, target, askedUpload?.purpose, { autoSend: true });
+  };
+
+  const chips = useMemo(() => stripChips(slots, attachments), [slots, attachments]);
+  const onChip = (c: StripChip) => focusBox(changePrompt(c));
+
+  return (
+    <div className="flex h-full min-h-0 w-full flex-col bg-[var(--page)] text-[var(--text)]">
+      <header className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-3 py-2.5 sm:px-5">
+        <button type="button" onClick={onExit} className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[0.88rem] text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
+          <ArrowLeft size={16} aria-hidden="true" /> Back
+        </button>
+        <h1 className="flex-1 truncate text-center text-[0.95rem] font-semibold">{title ?? (mode === "practice" ? "Plan your practice" : "Plan your lesson")}</h1>
+        <span className="w-[68px]" aria-hidden="true" />
+      </header>
+
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+        <div className="mx-auto flex w-full max-w-[720px] flex-col gap-6 px-4 pb-6 pt-6 sm:px-6" aria-label="Planning chat" role="region">
+          {messages.map((m) => {
+            if (m.role === "student") {
+              return (
+                <div key={m.id} className="flex flex-col items-end gap-1.5">
+                  {m.file && <div className="w-full max-w-[300px]"><AttachmentChip upload={{ localId: m.id, name: m.file.name, kind: m.file.kind, progress: 1, attachment: { id: m.id, ...m.file } }} /></div>}
+                  {m.text && <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-[20px] rounded-br-md bg-[var(--surface-2)] px-4 py-2.5 text-[1rem] leading-[1.55] text-[var(--text)]">{m.text}</div>}
+                </div>
+              );
+            }
+            const latest = m.id === latestAria?.id;
+            const face = latest && !busy;
+            return (
+              <div key={m.id} className="flex items-start gap-3">
+                <span className="hidden w-9 shrink-0 sm:block">{face && <AriaFace thinking={false} />}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="mb-1 flex items-center gap-2 text-[0.78rem] font-semibold text-[var(--text-muted)]">
+                    {face && <span className="-my-1 sm:hidden"><AriaFace thinking={false} small /></span>}
+                    {m.speaker ?? teacher.name}
+                  </p>
+                  {m.text && (
+                    <AriaText
+                      text={m.text}
+                      animate={Boolean(m.animate)}
+                      onProgress={() => scrollDown(true)}
+                      onDone={() => setMessages((all) => all.map((x) => (x.id === m.id && !x.revealed ? { ...x, revealed: true, animate: false } : x)))}
+                    />
+                  )}
+                  {latest && activeUi && (
+                    <div className="motion-safe:animate-[plannerIn_240ms_ease-out]">
+                      {activeUi.kind === "options" && <OptionsPiece key={m.id} ui={activeUi} disabled={busy} onChoose={(v, l) => choose(v, l, activeUi)} onOther={() => { setOtherHint(true); focusBox(); }} />}
+                      {activeUi.kind === "upload" && <UploadPiece ui={activeUi} disabled={busy || Boolean(cardUpload && !cardUpload.error)} upload={cardUpload} onPickFile={() => pickFile("card")} onDropFile={(f) => void upload(f, "card", activeUi.purpose)} onPhone={() => setPhone("card")} />}
+                      {activeUi.kind === "ready" && <ReadyPiece ui={activeUi} disabled={busy} onStart={startFromCard} />}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {busy && (
+            <div className="flex items-start gap-3">
+              <span className="hidden w-9 shrink-0 sm:block"><AriaFace thinking /></span>
+              <div>
+                <p className="mb-1 flex items-center gap-2 text-[0.78rem] font-semibold text-[var(--text-muted)]"><span className="-my-1 sm:hidden"><AriaFace thinking small /></span>{teacher.name}</p>
+                <ThinkingDots />
+              </div>
+            </div>
+          )}
+          {failed && !busy && (
+            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--danger)] px-4 py-3 text-[0.9rem]">
+              <span className="min-w-0 flex-1 text-[var(--text)]">{failed.error}</span>
+              <button type="button" onClick={() => void run(failed.request)} className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] px-3 py-1.5 text-[0.85rem] hover:border-[var(--accent)]">
+                <RotateCcw size={14} aria-hidden="true" /> Try again
+              </button>
+            </div>
+          )}
+          <div ref={endRef} />
+        </div>
+      </div>
+
+      <div className="shrink-0 border-t border-[var(--border)] bg-[var(--page)] px-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-2 sm:px-5">
+        <div className="mx-auto flex w-full max-w-[720px] flex-col gap-2">
+          <PlanStrip chips={chips} onChip={onChip} onStartNow={startNow} startLabel={isReady && lastIsAria ? "Start" : "Start now"} disabled={busy} />
+          <div className="rounded-[22px] border border-[var(--input-border,var(--border-strong))] bg-[var(--surface)] px-3 pb-2 pt-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.06)] focus-within:border-[var(--accent)]">
+            {pending && <div className="mb-2 max-w-[320px]"><AttachmentChip upload={pending} onRemove={() => setPending(null)} /></div>}
+            <label htmlFor="planner-box" className="sr-only">Message {teacher.name}</label>
+            <textarea
+              id="planner-box"
+              ref={textRef}
+              rows={1}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={onKey}
+              placeholder={otherHint ? "Type your own answer…" : mode === "practice" ? "Tell me what to practise…" : "Tell me what you want to learn…"}
+              className="block max-h-[200px] w-full resize-none bg-transparent px-1 text-[1rem] leading-[1.5] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)]"
+            />
+            <div className="mt-1.5 flex items-center gap-1">
+              <button type="button" onClick={() => pickFile("composer")} disabled={busy} aria-label="Attach a PDF, slides or photo" title="Attach a PDF, slides or photo" className="grid size-9 place-items-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
+                <Paperclip size={18} aria-hidden="true" />
+              </button>
+              <button type="button" onClick={() => setPhone("composer")} disabled={busy} aria-label="Use my phone to take photos" title="Use my phone (QR)" className="grid size-9 place-items-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
+                <Smartphone size={18} aria-hidden="true" />
+              </button>
+              <VoicePromptButton baseText={draft} onTranscript={setDraft} title="Say it instead" className="grid size-9 place-items-center rounded-full hover:bg-[var(--surface-2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]" />
+              <span className="flex-1" />
+              <button type="button" onClick={submit} disabled={!canSend} aria-label="Send" className="grid size-9 place-items-center rounded-full bg-[var(--accent)] text-[var(--accent-on)] transition-opacity hover:bg-[var(--accent-hover)] disabled:opacity-30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
+                <ArrowUp size={18} strokeWidth={2.4} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <input ref={fileRef} type="file" accept={ACCEPT} className="hidden" aria-hidden="true" tabIndex={-1} onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
+      {phone && <PhonePanel purpose={phonePurpose} onClose={() => setPhone(null)} onDocument={onPhoneDoc} />}
+      <div aria-live="polite" aria-atomic="true" className="sr-only">{announce}</div>
+      <style>{`@keyframes plannerIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}`}</style>
+    </div>
+  );
+}
+
+/**
+ * Dot beside Aria's words — on her latest message only (thinking while she waits), so one canvas runs, and she
+ * moves down the chat as it grows. Beside the name on a phone, in the left column on wider screens.
+ */
+function AriaFace({ thinking, small = false }: { thinking: boolean; small?: boolean }) {
+  return (
+    <span className={`block shrink-0 ${small ? "size-8" : "-ml-2 -mt-2 size-12"}`} aria-hidden="true">
+      <DotAvatar state={thinking ? "thinking" : "idle"} still className="h-full w-full" />
+    </span>
+  );
+}

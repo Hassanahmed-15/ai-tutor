@@ -1,0 +1,237 @@
+"use client";
+
+/**
+ * THE CHAT PLANNER'S SMALL PIECES (docs/chat-planner.md "Client"): Aria's revealed text, the inline ui pieces under
+ * her latest bubble (answer chips, the upload card, the plan card), the plan strip and the attachment chip. Theme
+ * tokens only (--surface, --border, --accent, --text…), Tailwind classes, no globals.css.
+ */
+import { useEffect, useRef, useState, type DragEvent } from "react";
+import { ArrowRight, Check, FileText, Image as ImageIcon, Loader2, Pencil, Play, Presentation, Smartphone, Sparkles, TriangleAlert, Upload, X } from "lucide-react";
+import { revealedText, type StripChip } from "./strip";
+import type { Attachment, PlannerUi } from "./types";
+
+export function prefersReducedMotion(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+}
+
+/** Aria's words, revealed a word at a time (all at once with reduced motion, or when already shown). */
+export function AriaText({ text, animate, onDone, onProgress }: { text: string; animate: boolean; onDone?: () => void; onProgress?: () => void }) {
+  const [shown, setShown] = useState("");
+  const [still] = useState(() => !animate || prefersReducedMotion());
+  const doneRef = useRef(onDone);
+  const progressRef = useRef(onProgress);
+  useEffect(() => {
+    doneRef.current = onDone;
+    progressRef.current = onProgress;
+  });
+  useEffect(() => {
+    if (still) {
+      doneRef.current?.();
+      return;
+    }
+    const start = performance.now();
+    let raf = 0;
+    const tick = () => {
+      const s = revealedText(text, performance.now() - start);
+      setShown(s);
+      progressRef.current?.();
+      if (s.length < text.length) raf = requestAnimationFrame(tick);
+      else doneRef.current?.();
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [text, still]);
+  const visible = still ? text : shown;
+  // Screen readers get the whole message from the live region, not each word.
+  return (
+    <p className="whitespace-pre-wrap text-[1rem] leading-[1.65] text-[var(--text)]" aria-hidden={visible !== text ? true : undefined}>
+      {visible}
+      {visible !== text && <span className="ml-0.5 inline-block h-[1em] w-[2px] translate-y-[2px] animate-pulse bg-[var(--accent)]" />}
+    </p>
+  );
+}
+
+export function ThinkingDots() {
+  return (
+    <span className="inline-flex items-center gap-1 py-2" role="status" aria-label="Aria is thinking">
+      {[0, 1, 2].map((i) => (
+        <span key={i} className="size-1.5 rounded-full bg-[var(--text-muted)] motion-safe:animate-bounce" style={{ animationDelay: `${i * 140}ms`, animationDuration: "1s" }} />
+      ))}
+    </span>
+  );
+}
+
+const chipBase =
+  "border text-left text-[0.92rem] leading-tight transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:opacity-50";
+
+export function OptionsPiece({ ui, disabled, onChoose, onOther }: { ui: Extract<PlannerUi, { kind: "options" }>; disabled: boolean; onChoose: (values: string[], labels: string[]) => void; onOther: () => void }) {
+  // Picked BY POSITION (QA 2026-11-29: four chips sharing the value "Page 1" all ticked at one tap).
+  const [picked, setPicked] = useState<number[]>([]);
+  const rich = ui.options.some((o) => o.description);
+  const valueOf = (o: (typeof ui.options)[number]) => o.value ?? o.label;
+  const toggle = (i: number) => setPicked((p) => (p.includes(i) ? p.filter((x) => x !== i) : [...p, i]));
+  const send = () => {
+    const opts = ui.options.filter((_, i) => picked.includes(i));
+    if (opts.length) onChoose(opts.map(valueOf), opts.map((o) => o.label));
+  };
+  return (
+    <div role="group" aria-label={ui.question} className="mt-3">
+      <div className={rich ? "grid gap-2 sm:grid-cols-2" : "flex flex-wrap gap-2"}>
+        {ui.options.map((o, i) => {
+          const v = valueOf(o);
+          const on = picked.includes(i);
+          return (
+            <button
+              key={`${i}-${v}`}
+              type="button"
+              disabled={disabled}
+              aria-pressed={ui.multi ? on : undefined}
+              onClick={() => (ui.multi ? toggle(i) : onChoose([v], [o.label]))}
+              className={`${chipBase} ${rich ? "rounded-2xl px-4 py-3" : "rounded-full px-3.5 py-2"} ${on ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]" : "border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)]"}`}
+            >
+              <span className="flex items-center gap-1.5 font-medium">
+                {ui.multi && <span className={`grid size-4 shrink-0 place-items-center rounded-[5px] border ${on ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-on)]" : "border-[var(--border-strong)]"}`}>{on && <Check size={11} strokeWidth={3} />}</span>}
+                {o.label}
+              </span>
+              {o.description && <span className="mt-0.5 block text-[0.8rem] font-normal text-[var(--text-muted)]">{o.description}</span>}
+            </button>
+          );
+        })}
+        {ui.allowOther && (
+          <button type="button" disabled={disabled} onClick={onOther} className={`${chipBase} ${rich ? "rounded-2xl px-4 py-3" : "rounded-full px-3.5 py-2"} border-dashed border-[var(--border-strong)] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text)]`}>
+            <span className="flex items-center gap-1.5"><Pencil size={13} aria-hidden="true" /> Other…</span>
+          </button>
+        )}
+      </div>
+      {ui.multi && (
+        <button type="button" disabled={disabled || !picked.length} onClick={send} className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 text-[0.9rem] font-semibold text-[var(--accent-on)] transition-opacity hover:bg-[var(--accent-hover)] disabled:opacity-40">
+          Continue{picked.length ? ` (${picked.length})` : ""} <ArrowRight size={15} aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function UploadPiece({ ui, disabled, upload, onPickFile, onDropFile, onPhone }: { ui: Extract<PlannerUi, { kind: "upload" }>; disabled: boolean; upload: PendingUpload | null; onPickFile: () => void; onDropFile: (f: File) => void; onPhone: () => void }) {
+  const [over, setOver] = useState(false);
+  const drop = (e: DragEvent) => {
+    e.preventDefault();
+    setOver(false);
+    const f = e.dataTransfer.files?.[0];
+    if (f && !disabled) onDropFile(f);
+  };
+  return (
+    <div
+      onDragOver={(e) => { e.preventDefault(); setOver(true); }}
+      onDragLeave={() => setOver(false)}
+      onDrop={drop}
+      className={`mt-3 rounded-2xl border-2 border-dashed p-5 text-center transition-colors ${over ? "border-[var(--accent)] bg-[var(--accent-soft)]" : "border-[var(--border-strong)] bg-[var(--surface)]"}`}
+    >
+      <Upload size={22} className="mx-auto text-[var(--accent)]" aria-hidden="true" />
+      <p className="mt-2 text-[0.95rem] font-medium text-[var(--text)]">{ui.prompt}</p>
+      <p className="mt-0.5 text-[0.8rem] text-[var(--text-muted)]">PDF, slides or photos — drop it here</p>
+      {upload && <div className="mx-auto mt-3 max-w-[320px]"><AttachmentChip upload={upload} /></div>}
+      <div className="mt-4 flex flex-wrap justify-center gap-2">
+        {ui.accept.includes("file") && (
+          <button type="button" disabled={disabled} onClick={onPickFile} className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 text-[0.9rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)] disabled:opacity-40">
+            <FileText size={15} aria-hidden="true" /> Choose a file
+          </button>
+        )}
+        {ui.accept.includes("phone") && (
+          <button type="button" disabled={disabled} onClick={onPhone} className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2 text-[0.9rem] font-medium text-[var(--text)] hover:border-[var(--accent)] disabled:opacity-40">
+            <Smartphone size={15} aria-hidden="true" /> Use my phone (QR)
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ReadyPiece({ ui, disabled, onStart }: { ui: Extract<PlannerUi, { kind: "ready" }>; disabled: boolean; onStart: () => void }) {
+  const parts = ui.summary.split(/\s+·\s+/).filter(Boolean);
+  return (
+    <section aria-label="Your plan" className="mt-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.06)]">
+      <h3 className="flex items-center gap-1.5 text-[0.85rem] font-semibold uppercase tracking-[0.06em] text-[var(--accent-ink)]"><Sparkles size={14} aria-hidden="true" /> Your plan</h3>
+      {parts.length > 1 ? (
+        <ul className="mt-2 grid gap-1 text-[0.92rem] text-[var(--text)] sm:grid-cols-2">
+          {parts.map((p) => {
+            const i = p.indexOf(": ");
+            return <li key={p} className="min-w-0">{i > 0 ? <><span className="text-[var(--text-muted)]">{p.slice(0, i)}:</span> {p.slice(i + 2)}</> : p}</li>;
+          })}
+        </ul>
+      ) : (
+        <p className="mt-2 text-[0.95rem] leading-relaxed text-[var(--text)]">{ui.summary}</p>
+      )}
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <button type="button" disabled={disabled} onClick={onStart} className="inline-flex items-center gap-2 rounded-full bg-[var(--accent)] px-5 py-2.5 text-[0.95rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)] disabled:opacity-40">
+          <Play size={15} aria-hidden="true" fill="currentColor" /> Start
+        </button>
+        <span className="text-[0.82rem] text-[var(--text-muted)]">or tell me anything to change</span>
+      </div>
+    </section>
+  );
+}
+
+export function PlanStrip({ chips, onChip, onStartNow, startLabel, disabled }: { chips: StripChip[]; onChip: (c: StripChip) => void; onStartNow: () => void; startLabel: string; disabled: boolean }) {
+  return (
+    <div className="flex items-start gap-2">
+      {/* Chips WRAP (QA 2026-11-29: a sideways scroll hid Teacher and the rest off the edge with no hint). */}
+      {/* Every chip shows (QA 2026-11-29: a 2-row cap hid Source, Practice and Teacher behind an unseen scroll). */}
+      <div className="flex min-w-0 flex-1 flex-wrap gap-1.5 py-1" role="list" aria-label="Your plan so far">
+        {chips.length ? (
+          chips.map((c) => (
+            <button
+              key={c.key}
+              role="listitem"
+              type="button"
+              onClick={() => onChip(c)}
+              title={`Change ${c.thing}`}
+              aria-label={`${c.label}: ${c.value}. Change ${c.thing}`}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[0.78rem] text-[var(--text)] hover:border-[var(--accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            >
+              <span className="text-[var(--text-muted)]">{c.label}</span>
+              <span className="font-medium">{c.value}</span>
+            </button>
+          ))
+        ) : (
+          <span className="px-1 text-[0.78rem] text-[var(--text-faint)]">Your plan builds here as we talk</span>
+        )}
+      </div>
+      <button type="button" disabled={disabled} onClick={onStartNow} className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--accent)] px-3 py-1.5 text-[0.8rem] font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-soft)] disabled:opacity-40">
+        <Play size={12} aria-hidden="true" fill="currentColor" /> {startLabel}
+      </button>
+    </div>
+  );
+}
+
+/** A file on its way up (or up): the composer's chip and the upload card's. */
+export type PendingUpload = { localId: string; name: string; kind: Attachment["kind"]; progress: number; attachment?: Attachment; error?: string };
+
+const KIND_ICON = { pdf: FileText, pptx: Presentation, photos: ImageIcon, notes: FileText } as const;
+
+export function AttachmentChip({ upload, onRemove }: { upload: PendingUpload; onRemove?: () => void }) {
+  const Icon = KIND_ICON[upload.kind] ?? FileText;
+  const done = Boolean(upload.attachment);
+  return (
+    <div className="relative flex min-w-0 items-center gap-2.5 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-left">
+      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[var(--surface)] text-[var(--accent)]">
+        {upload.error ? <TriangleAlert size={16} className="text-[var(--danger,#d33)]" aria-hidden="true" /> : done ? <Icon size={16} aria-hidden="true" /> : <Loader2 size={16} className="motion-safe:animate-spin" aria-hidden="true" />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[0.85rem] font-medium text-[var(--text)]">{upload.name}</span>
+        <span className="block truncate text-[0.74rem] text-[var(--text-muted)]" role="status">
+          {upload.error ? upload.error : done ? `${upload.attachment?.pageCount ? `${upload.attachment.pageCount} page${upload.attachment.pageCount === 1 ? "" : "s"}` : "Ready"}${upload.attachment?.title ? ` · ${upload.attachment.title}` : ""}` : upload.progress < 0.7 ? `Uploading… ${Math.round((upload.progress / 0.7) * 100)}%` : "Reading it…"}
+        </span>
+      </span>
+      {onRemove && (
+        <button type="button" onClick={onRemove} aria-label={`Remove ${upload.name}`} className="grid size-6 shrink-0 place-items-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface)]">
+          <X size={14} aria-hidden="true" />
+        </button>
+      )}
+      {!done && !upload.error && (
+        <span className="absolute bottom-0 left-0 h-[2px] bg-[var(--accent)] transition-[width] duration-300" style={{ width: `${Math.round(upload.progress * 100)}%` }} aria-hidden="true" />
+      )}
+    </div>
+  );
+}

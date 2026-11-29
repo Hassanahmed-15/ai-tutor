@@ -46,6 +46,12 @@ import { getSpeechRecognition, type SpeechRecognitionLike } from "@/lib/speech";
 import { matchSpokenAnswer } from "@/lib/spokenAnswer";
 import { learnerContextForPrompt, learnerProfileView } from "@/lib/learnerProfileView";
 import { takePendingBrief, type CapturedDocument, type PracticeReview } from "@/lib/pendingBrief";
+import type { PlannerResult } from "@/lib/planner/types";
+import { GrowText } from "@/components/planning/GrowText";
+import { clearKeptChat } from "@/components/planner/keep";
+import { toBrief, toLearnerParts, toTeachingChoices } from "@/lib/planner/worksheet";
+import { cardTeachingChoices } from "@/lib/planner/card";
+import { sanitizeBrief } from "@/lib/lessonIntent";
 import { reviewFocus, reviewOutline } from "@/lib/practiceReview";
 import { savePendingCurriculum } from "@/lib/pendingTopic";
 import { NotesPdfButton } from "@/components/canvas/NotesPdfButton";
@@ -1249,8 +1255,18 @@ type BuildCost =
     const brief = takePendingBrief();
     // Nothing handed over (a reload, a bookmark, a stray link): the front page is where a lesson
     // starts, so go there rather than show a second copy of it.
-    if (!brief || (!brief.file && !brief.videoUrl && !brief.curriculum && !brief.captured && !brief.topic?.trim())) {
+    if (!brief || (!brief.file && !brief.videoUrl && !brief.curriculum && !brief.captured && !brief.planned && !brief.topic?.trim())) {
       go("landing");
+      return;
+    }
+
+    // Planned in the chat planner (docs/chat-planner.md): its answers stand in for the planning cards.
+    if (brief.planned) {
+      // One tick later, as for a practice review below: in development React mounts this page twice and the unmount
+      // in between aborts the outline request already sent (QA 2026-11-29: stuck on "Planning…"); the brief is
+      // already taken, so it would never restart.
+      const planned = brief.planned;
+      window.setTimeout(() => void startFromChatPlan(planned), 0);
       return;
     }
 
@@ -2524,13 +2540,14 @@ type BuildCost =
     // A drawn area keeps the subject read off the area itself (lectureSubject), not the document's.
     // A question about the document keeps its own subject, however it is worded (isSpecificDocumentRequest).
     const referenceNamesDocument = referenceChosen && !isQuestionAboutFile(raw) && !isSpecificDocumentRequest(raw, planningDocument) && !fresh?.scopeSelected;
-    const trimmed = (referenceNamesDocument && firstPageTitle(planningDocument))
+    const trimmed = chatPlanRef.current?.slots.topic?.trim()
+      || (referenceNamesDocument && firstPageTitle(planningDocument))
       || await nameSubject(referenceNamesDocument ? "explain this document" : raw, planningDocument, fresh?.documentId ?? documentId);
     setTopic(trimmed);
     // The parts and checks are written while the topic is checked for ambiguity (lib/intake.ts).
     const prefetchDoc = isSuprnotesLessonInput(planningDocument) ? planningDocument : null;
     intakeDocRef.current = prefetchDoc;
-    if (!prefetchDoc || referenceChosen) prefetchIntake(trimmed, prefetchDoc);
+    if ((!prefetchDoc || referenceChosen) && !chatPlanRef.current) prefetchIntake(trimmed, prefetchDoc);
 
     if (referenceChosen) {
       /*
@@ -2544,6 +2561,15 @@ type BuildCost =
         focus: planningFocus,
         kind: planningKind,
       };
+    }
+
+    // A reference lesson planned in the chat: everything the cards would ask is answered — straight to its outline.
+    if (referenceChosen && chatPlanRef.current && !forceBuild) {
+      const planned = chatPlanRef.current;
+      chatPlanRef.current = null;
+      applyChatPlan(trimmed, planned);
+      requestOutline(trimmed, [], "standard");
+      return;
     }
 
     /*
@@ -3026,6 +3052,80 @@ type BuildCost =
     }, 650);
   }
 
+  /**
+   * THE CHAT PLANNER'S PLAN (docs/chat-planner.md "Handoffs"). The chat settled what the planning cards ask —
+   * level, goal, what they know, teacher, quick checks, the source and how to use it — so they are skipped:
+   *   - a typed topic goes straight to its outline (the usual outline screen, research and syllabus included);
+   *   - a file is fetched from the chat's upload (/api/planner/attach/[id]) and enters the phone-capture path, and
+   *     the strict/reference screen is answered from the plan (effect below): strict builds, reference outlines.
+   */
+  const chatPlanRef = useRef<PlannerResult | null>(null);
+  const chatSourceChoiceRef = useRef<{ fidelity: PdfFidelity; question: string } | null>(null);
+  async function startFromChatPlan(planned: PlannerResult) {
+    ensureSpendTag();
+    const { slots, attachments } = planned;
+    const subject = slots.topic?.trim() || slots.request?.trim() || "";
+    const file = slots.source ? attachments.find((a) => a.id === slots.source!.attachmentId) : undefined;
+    if (!file) {
+      if (!subject) { go("landing"); return; }
+      resetPlanning();
+      setError(null);
+      requestTextRef.current = slots.request?.trim() || subject;
+      setTopic(subject);
+      applyChatPlan(subject, planned);
+      requestOutline(subject, [], "standard");
+      return;
+    }
+    setUploadError(null);
+    setUploadPhase("reading");
+    try {
+      const res = await fetch(`/api/planner/attach/${encodeURIComponent(file.id)}`);
+      const parse = await res.json().catch(() => ({}));
+      if (!res.ok || !parse?.sourceDocument) throw new Error(typeof parse?.error === "string" ? parse.error : "That file is no longer here. Please add it again.");
+      if (slots.teacher) setVoiceChoice(slots.teacher);
+      requestTextRef.current = slots.request?.trim() || subject;
+      const scope = slots.source?.scope;
+      const question = scope?.kind === "question" ? scope.text.trim() : scope?.kind === "pages" ? `pages ${scope.pages.join(", ")}` : "";
+      const fidelity: PdfFidelity = slots.source?.fidelity === "strict" ? "strict" : "reference";
+      chatPlanRef.current = planned;
+      chatSourceChoiceRef.current = { fidelity, question };
+      // Strict builds without planning (owner, 2026-11-25), but the chat's quick checks and teacher still count.
+      if (fidelity === "strict") teachingChoicesRef.current = toTeachingChoices(slots);
+      ingestCaptured({ ...parse, fileName: file.name, pageCount: typeof parse.pageCount === "number" ? parse.pageCount : file.pageCount });
+    } catch (error) {
+      chatPlanRef.current = null;
+      chatSourceChoiceRef.current = null;
+      setUploadError(error instanceof Error ? error.message : "Could not read that file.");
+      setUploadPhase("error");
+    }
+  }
+  /** The chat's answers into the refs the outline and the lecture read (after resetPlanning, which clears them). */
+  function applyChatPlan(subject: string, planned: PlannerResult) {
+    const { slots } = planned;
+    if (slots.teacher) setVoiceChoice(slots.teacher);
+    // The old card's questions asked in the chat (lib/planner/card.ts): its intent brief and teaching answers, as the
+    // card handed them on; what the chat itself learned fills the rest.
+    briefRef.current = slots.card?.brief ? { ...toBrief(slots), ...sanitizeBrief(slots.card.brief) } : toBrief(slots);
+    teachingChoicesRef.current = cardTeachingChoices(slots.card) ?? toTeachingChoices(slots);
+    const readings = toLearnerParts(slots);
+    const base = learnerProfileRef.current ?? emptyProfile(subject);
+    const next: LearnerProfile = readings.length
+      ? profileFromIntake(subject, readings, base, (slots.notes ?? []).join("; "))
+      : { ...base, claimedLevel: 2, confidence: "medium" };
+    setLearnerProfile(next);
+    learnerProfileRef.current = next;
+    setLearnerDepth(resolveDepth(next));
+  }
+  // The chat already said strict or reference (and whole or a question): answer the source-mode screen for it.
+  useEffect(() => {
+    const choice = chatSourceChoiceRef.current;
+    if (phase !== "source-mode" || !sourceModeStart || !choice) return;
+    chatSourceChoiceRef.current = null;
+    chooseSourceMode(choice.fidelity, choice.question || undefined);
+    // chooseSourceMode reads this render's sourceModeStart; it runs once per chat plan.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, sourceModeStart]);
+
   /** Every part's status into the profile the plan reads, then the plan. */
   function finishIntake(subject: string, parts: IntakePart[], marks: Record<string, PartMark>, outcomes: Record<string, CheckOutcome>, ownWords = "") {
     const base = learnerProfileRef.current ?? emptyProfile(subject);
@@ -3403,9 +3503,15 @@ type BuildCost =
   /** Leaving planning — Back from the plan, Stop during a build — goes to the front page. */
   function leaveToHome() {
     endSpendTag();
-    videoAbortRef.current?.abort();
-    planAbortRef.current?.abort();
-    buildAbortRef.current?.abort();
+    // Each stop on its own guard, with an AbortError reason: a listener that throws while a request is stopped was
+    // reported as an uncaught error at this line (QA 2026-11-29), and leaving must always reach the home page.
+    for (const ref of [videoAbortRef, planAbortRef, buildAbortRef]) {
+      try {
+        ref.current?.abort(new DOMException("Left the lesson", "AbortError"));
+      } catch {
+        /* stopping is best-effort */
+      }
+    }
     resetPlanning();
     resetCostLedger();
     go("landing");
@@ -3488,6 +3594,8 @@ type BuildCost =
   ) {
     const trimmed = t.trim();
     if (!trimmed) return;
+    // The lesson the chat planned is being built: its kept chat is done (components/planner/keep.ts).
+    clearKeptChat();
     // A course lesson's spec belongs to that lesson only (its practice sheet); any other lecture starts without one.
     if (fresh?.kind !== "curriculum") courseSpecRef.current = null;
     /*
@@ -6721,15 +6829,15 @@ function OutlineReviewState({
                       </div>
                     ) : (
                     <div className="min-w-0 flex-1">
-                      <input
+                      <GrowText
                         value={s.title}
-                        onChange={(e) => editField(i, "title", e.target.value)}
+                        onChange={(v) => editField(i, "title", v)}
                         aria-label={`Topic ${i + 1} title`}
                         className="w-full bg-transparent text-[1.02rem] font-medium text-[var(--hud-text)] focus:outline-none"
                       />
-                      <input
+                      <GrowText
                         value={s.caption}
-                        onChange={(e) => editField(i, "caption", e.target.value)}
+                        onChange={(v) => editField(i, "caption", v)}
                         aria-label={`Topic ${i + 1} description`}
                         placeholder="What this part teaches"
                         className="mt-0.5 w-full bg-transparent text-sm text-[var(--hud-text-dim)] placeholder:text-[var(--hud-text-faint)] focus:outline-none"

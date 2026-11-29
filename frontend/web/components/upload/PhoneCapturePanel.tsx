@@ -132,7 +132,7 @@ export function PhoneCapturePanel({ onClose, onDocument, purpose = "lesson" }: {
           </div>
 
           <div className="flex min-h-[220px] flex-col">
-            <p className="text-[0.8rem] font-semibold text-[var(--hud-text-dim)]">{live.length ? `${live.length} of 6 page${live.length === 1 ? "" : "s"}` : "Your photos appear here"}</p>
+            <p className="text-[0.8rem] font-semibold text-[var(--hud-text-dim)]">{live.length ? `${live.length} of 6 pages` : "Your photos appear here"}</p>
             <div className="mt-2 grid flex-1 grid-cols-3 content-start gap-2">
               {ordered.map((s, i) => (
                 <figure key={`${s.n}-${s.version}`} className="relative overflow-hidden rounded-lg border border-[var(--hud-line)] bg-[var(--hud-surface-2)]">

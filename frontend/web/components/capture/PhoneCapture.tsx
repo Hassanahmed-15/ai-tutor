@@ -221,7 +221,7 @@ export function PhoneCapture({ id }: { id: string }) {
               <p className={`flex items-center gap-1 text-[0.8rem] ${s.state === "ready" ? "text-[var(--hud-cyan)]" : s.state === "failed" || s.state === "error" || s.state === "held" || s.problem ? "text-[var(--hud-warn)]" : "text-[var(--hud-text-dim)]"}`}>
                 {s.state === "uploading" ? <><Loader2 size={13} className="animate-spin" /> Sending to your computer…</>
                   : s.state === "reading" ? <><Loader2 size={13} className="animate-spin" /> {s.problem ? PROBLEM[s.problem] : "On your computer · Aria is reading it…"}</>
-                  : s.state === "ready" ? <><Check size={13} /> {s.problem ? PROBLEM[s.problem] : "On your computer · read"}</>
+                  : s.state === "ready" ? <><Check size={13} /> {s.problem ? PROBLEM[s.problem] : "On your computer · Ready"}</>
                   : s.state === "held" ? <><TriangleAlert size={13} /> {PROBLEM[s.problem ?? ""] ?? "Check this photo"}</>
                   : <><TriangleAlert size={13} /> {s.error || "Could not be read — retake"}</>}
               </p>

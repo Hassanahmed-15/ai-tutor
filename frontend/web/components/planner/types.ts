@@ -1,0 +1,20 @@
+/**
+ * THE CHAT PLANNER'S TYPES on the client. The contract itself is lib/planner/types.ts (docs/chat-planner.md
+ * "Types"), shared with the server; this adds only the client's call shapes. Relative import so node --test can load it.
+ */
+import type { Attachment, PlannerTurnRequest, PlannerTurnResponse } from "../../lib/planner/types";
+
+export type * from "../../lib/planner/types";
+
+export type PlannerHistoryTurn = PlannerTurnRequest["history"][number];
+export type PlannerMessage = PlannerTurnRequest["message"];
+
+/**
+ * What attach() takes: a file from the 📎 button or the drop zone, or a phone capture's document — with `parse`, the
+ * CapturedDocument the capture's finish answered (the session is gone after that, so its text comes from the page).
+ */
+export type AttachInput = File | { documentId: string; name?: string; pageCount?: number; parse?: Record<string, unknown> };
+export type AttachOptions = { onProgress?: (fraction: number) => void; purpose?: Attachment["purpose"] };
+
+export type TurnFn = (request: PlannerTurnRequest) => Promise<PlannerTurnResponse>;
+export type AttachFn = (input: AttachInput, options?: AttachOptions) => Promise<Attachment>;

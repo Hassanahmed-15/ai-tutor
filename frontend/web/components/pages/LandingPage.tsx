@@ -26,6 +26,11 @@ import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { PastPaperPractice } from "@/components/courses/PastPaperPractice";
 import { PracticeExam, practiceExamOn, type PracticePreset } from "@/components/practice/PracticeExam";
 import { PracticePicker } from "@/components/practice/PracticePicker";
+import { ChatPlanner, type SavedChat } from "@/components/planner/ChatPlanner";
+import { clearKeptChat, keptChat, keepChat } from "@/components/planner/keep";
+import { chatPlannerOn } from "@/components/planner/switch";
+import type { AttachInput, PlannerResult } from "@/components/planner/types";
+import { toExamPlan } from "@/lib/planner/worksheet";
 
 /**
  * THE FRONT PAGE, with as little to read as a page can have: Aria herself saying hello, one place
@@ -50,6 +55,24 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
   const [practiceTopic, setPracticeTopic] = useState<string | null>(null);
   /** A practice sheet on a saved lecture, picked in Practice mode (components/practice/PracticePicker.tsx). */
   const [practiceSheet, setPracticeSheet] = useState<PracticePreset | null>(null);
+  /**
+   * THE CHAT PLANNER (docs/chat-planner.md), when its switch is on: the box, a dropped file, the phone's pages and
+   * Practice all open the chat instead of today's planning; its finished plan goes to the same builders.
+   */
+  const [chat, setChat] = useState<{ mode: "lesson" | "practice"; text?: string; attachment?: AttachInput; key: number; saved?: SavedChat } | null>(null);
+  const [chatError, setChatError] = useState<string | null>(null);
+  // Read after mount (it reads localStorage in development), so the first render matches the server's.
+  const [chatOn, setChatOn] = useState(false);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- a one-time read of the browser's switch after mount
+  useEffect(() => setChatOn(chatPlannerOn()), []);
+  // A kept chat comes back (components/planner/keep.ts): Back from the outline or the practice sheet, or a reload
+  // in the middle of planning, returns to it instead of losing the plan (QA 2026-11-29).
+  useEffect(() => {
+    if (!chatPlannerOn()) return;
+    const kept = keptChat();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sessionStorage exists only after mount: one-time restore
+    if (kept) setChat({ mode: kept.mode, key: Date.now(), saved: kept.chat });
+  }, []);
   const fileRef = useRef<HTMLInputElement>(null);
   const briefRef = useRef<HTMLTextAreaElement>(null);
   const dragDepth = useRef(0);
@@ -62,7 +85,42 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
     briefRef.current?.focus();
   }
 
+  function openChat(next: { mode: "lesson" | "practice"; text?: string; attachment?: AttachInput }) {
+    setChatError(null);
+    clearKeptChat();
+    // The box is emptied: its words now live in the chat, and Back must not bring them back under new typing.
+    setTopic("");
+    setChat({ ...next, text: next.text?.trim() || undefined, key: Date.now() });
+  }
+  /**
+   * The chat's plan, handed to today's builders unchanged. A lesson goes to LearnPage with the plan (it skips the
+   * planning cards); a practice test opens PracticeExam at its summary, its material read in full first.
+   */
+  async function planReady(result: PlannerResult) {
+    if (result.slots.mode === "practice") {
+      const fullText: Record<string, string> = {};
+      const wanted = [result.slots.source?.attachmentId].filter((id): id is string => Boolean(id));
+      await Promise.all(wanted.map(async (id) => {
+        try {
+          const res = await fetch(`/api/planner/attach/${encodeURIComponent(id)}`);
+          const data = res.ok ? await res.json() : null;
+          const text = typeof data?.fullDocumentText === "string" && data.fullDocumentText.trim() ? data.fullDocumentText : typeof data?.ocrTranscript === "string" ? data.ocrTranscript : "";
+          if (text.trim()) fullText[id] = text;
+        } catch {
+          /* the excerpt the chat already holds is used instead */
+        }
+      }));
+      const plan = toExamPlan(result.slots, result.attachments, fullText);
+      setChat(null);
+      setPracticeSheet({ plan, subtopics: plan.subtopics, fromChat: true });
+      return;
+    }
+    setPendingBrief({ topic: result.slots.topic ?? "", file: null, planned: result });
+    go("learn");
+  }
+
   function startWithFile(chosen: File) {
+    if (chatPlannerOn()) { openChat({ mode, text: topic, attachment: chosen }); return; }
     // The upload is the request: the next screen asks which pages and which part.
     setPendingBrief({ topic: "", file: chosen });
     go("learn");
@@ -70,6 +128,10 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
   /** The phone's pages, read and assembled (components/upload/PhoneCapturePanel.tsx): the builder asks reference or strict. */
   function startWithCaptured(captured: CapturedDocument) {
     setPhoneOpen(false);
+    if (chatPlannerOn() && typeof captured.documentId === "string" && captured.documentId) {
+      openChat({ mode, text: topic, attachment: { documentId: captured.documentId, name: typeof captured.fileName === "string" ? captured.fileName : "Phone photos", pageCount: typeof captured.pageCount === "number" ? captured.pageCount : undefined, parse: captured } });
+      return;
+    }
     setPendingBrief({ topic: "", file: null, captured });
     go("learn");
   }
@@ -85,6 +147,7 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
       setVideoHandOff({ url: video.link.url, key: Date.now() });
       return;
     }
+    if (chatPlannerOn()) { openChat({ mode, text: topic }); return; }
     if (practising) { setPracticeTopic(topic.trim()); return; }
     setPendingBrief({ topic: topic.trim(), file: null });
     go("learn");
@@ -127,8 +190,33 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
     return () => window.removeEventListener("keydown", onKey);
   }, [libraryOpen]);
 
+  if (chat) {
+    return (
+      <div className="flex h-[100dvh] flex-col bg-[var(--page)]">
+        {chatError && <p role="alert" className="shrink-0 px-4 py-2 text-center text-sm text-[var(--text-muted)]">{chatError}</p>}
+        <div className="min-h-0 flex-1">
+          <ChatPlanner
+            key={chat.key}
+            mode={chat.mode}
+            initialText={chat.text}
+            initialAttachment={chat.attachment}
+            learner={profile?.learner ?? undefined}
+            saved={chat.saved}
+            onSave={(kept) => keepChat(chat.mode, kept)}
+            onReady={(result) => { void planReady(result).catch(() => setChatError("Couldn't start that. Please try Start again.")); }}
+            onExit={() => { clearKeptChat(); setChat(null); }}
+          />
+        </div>
+      </div>
+    );
+  }
   // A practice test or sheet takes the whole screen; its Back comes home here (docs/practice-exam.md).
-  if (practiceSheet) return <PracticeExam key={practiceSheet.plan.topic} topic={practiceSheet.plan.topic} preset={practiceSheet} go={go} onDone={() => setPracticeSheet(null)} />;
+  if (practiceSheet) return <PracticeExam key={practiceSheet.plan.topic} topic={practiceSheet.plan.topic} preset={practiceSheet} go={go} onDone={() => {
+    setPracticeSheet(null);
+    // Back from a chat-planned sheet returns to the chat (the test, once started, forgets it: keep.ts).
+    const kept = practiceSheet.fromChat ? keptChat() : null;
+    if (kept) setChat({ mode: kept.mode, key: Date.now(), saved: kept.chat });
+  }} />;
   if (practiceTopic) {
     if (practiceExamOn()) return <PracticeExam key={practiceTopic} topic={practiceTopic} go={go} onDone={() => setPracticeTopic(null)} />;
     return <PastPaperPractice key={practiceTopic} topic={practiceTopic} part={1} onDone={() => setPracticeTopic(null)} />;
@@ -157,7 +245,7 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
       <input
         ref={fileRef}
         type="file"
-        accept=".pdf,.pptx,.ppt,.docx,.doc,.json"
+        accept={chatOn ? ".pdf,.pptx,.ppt,image/*" : ".pdf,.pptx,.ppt,.docx,.doc,.json"}
         className="sr-only"
         aria-label="Attach a PDF, slide deck, or document"
         onChange={(e) => {
@@ -245,7 +333,8 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
                       ))}
                     </div>
                   )}
-                  {!practising && (
+                  {/* With the chat planner a practice test takes a file too: example questions, or material to test on. */}
+                  {(!practising || chatOn) && (
                     <>
                       <button type="button" onClick={() => fileRef.current?.click()} className="home-pill" aria-label="File">
                         <Paperclip aria-hidden="true" size={14} strokeWidth={1.8} /> <span className="home-pill-label">File</span>
@@ -256,7 +345,7 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
                           <Smartphone aria-hidden="true" size={14} strokeWidth={1.8} /> <span className="home-pill-label">Phone</span>
                         </button>
                       )}
-                      <YouTubeLauncher key={videoHandOff?.key ?? 0} initialUrl={videoHandOff?.url} onStart={startWithVideo} compact />
+                      {!practising && <YouTubeLauncher key={videoHandOff?.key ?? 0} initialUrl={videoHandOff?.url} onStart={startWithVideo} compact />}
                     </>
                   )}
                   <span className="flex-1" />
@@ -278,7 +367,7 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
             />
 
             {/* Practice mode: a saved lecture to practise, or any topic (typed, suggested or random). */}
-            {user && practising && practiceExamOn() && <div className="mt-5"><PracticePicker onSheet={setPracticeSheet} onTopic={setPracticeTopic} columns={1} /></div>}
+            {user && practising && practiceExamOn() && <div className="mt-5"><PracticePicker onSheet={setPracticeSheet} onTopic={(t) => (chatPlannerOn() ? openChat({ mode: "practice", text: t }) : setPracticeTopic(t))} columns={1} /></div>}
 
             {user && (
               <nav className="home-explore" aria-labelledby="home-explore">
