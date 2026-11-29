@@ -16,5 +16,6 @@ export type PlannerMessage = PlannerTurnRequest["message"];
 export type AttachInput = File | { documentId: string; name?: string; pageCount?: number; parse?: Record<string, unknown> };
 export type AttachOptions = { onProgress?: (fraction: number) => void; purpose?: Attachment["purpose"] };
 
-export type TurnFn = (request: PlannerTurnRequest) => Promise<PlannerTurnResponse>;
+/** `signal` aborts a turn the page stopped waiting for (its timeout, or the student left). */
+export type TurnFn = (request: PlannerTurnRequest, opts?: { signal?: AbortSignal }) => Promise<PlannerTurnResponse>;
 export type AttachFn = (input: AttachInput, options?: AttachOptions) => Promise<Attachment>;

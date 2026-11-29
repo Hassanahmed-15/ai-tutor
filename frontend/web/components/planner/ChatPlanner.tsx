@@ -10,7 +10,7 @@
  * and `attach` are injectable (default: POST /api/planner/turn and /api/planner/attach), so /planner-lab runs it on
  * a scripted mock for free.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowLeft, ArrowUp, Paperclip, RotateCcw, Smartphone } from "lucide-react";
 import { DotAvatar } from "@/components/avatar/DotAvatar";
 import { PhoneCapturePanel } from "@/components/upload/PhoneCapturePanel";
@@ -18,7 +18,8 @@ import { VoicePromptButton } from "@/components/upload/VoicePromptButton";
 import type { CapturedDocument } from "@/lib/pendingBrief";
 import { teacherOf } from "@/lib/teachers";
 import { voiceChoice } from "@/lib/voiceChoice";
-import { defaultAttach, defaultTurn } from "./api";
+import { PlannerCallError, TURN_TIMEOUT_MS, defaultAttach, defaultTurn } from "./api";
+import { PlannerReplyError, cleanPlannerResponse, cleanPlannerSlots, cleanUi } from "./response";
 import { AriaText, AttachmentChip, OptionsPiece, PlanStrip, ReadyPiece, ThinkingDots, UploadPiece, type PendingUpload } from "./pieces";
 import { attachmentKindOf, buildTurnRequest, changePrompt, greetingFor, plannerTranscript, stripChips, type StripChip } from "./strip";
 import type { AttachFn, AttachInput, Attachment, PlannerMessage, PlannerMode, PlannerResult, PlannerSlots, PlannerTurnRequest, PlannerUi, TurnFn } from "./types";
@@ -73,14 +74,19 @@ function isAttachment(x: unknown): x is Attachment {
   return Boolean(x) && typeof x === "object" && typeof (x as Attachment).id === "string" && typeof (x as Attachment).kind === "string" && !(typeof File !== "undefined" && x instanceof File);
 }
 
-export function ChatPlanner({ mode, initialText, initialAttachment, onReady, onExit, turn = defaultTurn, attach = defaultAttach, learner, PhonePanel = PhoneCapturePanel, title, saved, onSave }: ChatPlannerProps) {
-  const [messages, setMessages] = useState<Msg[]>(() => (saved?.messages ?? []).map((m) => ({ ...m, revealed: true, animate: false })));
-  const [slots, setSlots] = useState<PlannerSlots>(() => saved?.slots ?? { mode });
+function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit, turn = defaultTurn, attach = defaultAttach, learner, PhonePanel = PhoneCapturePanel, title, saved, onSave }: ChatPlannerProps) {
+  // A kept chat is checked like a reply (it may be from an older version of the page).
+  const [messages, setMessages] = useState<Msg[]>(() => (Array.isArray(saved?.messages) ? saved.messages : [])
+    .filter((m) => m && (m.role === "student" || m.role === "aria") && typeof m.text === "string")
+    .map((m) => ({ ...m, ui: cleanUi(m.ui), revealed: true, animate: false })));
+  const [slots, setSlots] = useState<PlannerSlots>(() => cleanPlannerSlots(saved?.slots, mode));
+  // Back with answers given asks first (QA 2026-11-30: the plan was dropped without a word).
+  const [leaving, setLeaving] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>(() => saved?.attachments ?? []);
   // The "Other…" chip asks for their own words: the box says so (QA 2026-11-29).
   const [otherHint, setOtherHint] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<{ error: string; request: PlannerTurnRequest; startNow: boolean } | null>(null);
+  const [failed, setFailed] = useState<{ error: string; request: PlannerTurnRequest; startNow: boolean; retry: boolean } | null>(null);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState<PendingUpload | null>(null);
   const [cardUpload, setCardUpload] = useState<PendingUpload | null>(null);
@@ -130,12 +136,29 @@ export function ChatPlanner({ mode, initialText, initialAttachment, onReady, onE
 
   const result = useCallback((s: PlannerSlots): PlannerResult => ({ slots: s, attachments: live.current.attachments, transcript: plannerTranscript(live.current.messages.map((m) => ({ role: m.role, text: m.text })), teacherOf(mode === "practice" ? "aria" : s.teacher ?? voiceChoice()).name) }), [mode]);
 
+  // The turn in flight: a reply that lands after the page stopped waiting (timeout, Back) is dropped.
+  // (Not aborted on unmount: React's development double mount would kill the first turn, as it once did the outline.)
+  const inflight = useRef<AbortController | null>(null);
+
   const run = useCallback(
     async (request: PlannerTurnRequest) => {
+      inflight.current?.abort();
+      const ctl = new AbortController();
+      inflight.current = ctl;
       setBusy(true);
       setFailed(null);
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const res = await turn(request);
+        // A reply that never comes is given up on (QA 2026-11-30: "…" for 70 s with no way out but Back).
+        const timeout = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            ctl.abort();
+            reject(new PlannerCallError("Aria is taking too long to answer. Please try again."));
+          }, TURN_TIMEOUT_MS);
+        });
+        // Checked before it is drawn (QA 2026-11-30: a malformed reply crashed the whole page).
+        const res = cleanPlannerResponse(await Promise.race([turn(request, { signal: ctl.signal }), timeout]), mode, live.current.slots);
+        if (inflight.current !== ctl) return;
         setSlots(res.slots);
         // The server re-read an attachment (a practice example's excerpt): its list replaces ours.
         if (res.attachments?.length) setAttachments(res.attachments);
@@ -146,12 +169,20 @@ export function ChatPlanner({ mode, initialText, initialAttachment, onReady, onE
         // "Start now" means start: the plan card still shows, and the page builds at once.
         if (request.message.startNow && res.ui?.kind === "ready") onReady(result(res.slots));
       } catch (e) {
-        setFailed({ error: e instanceof Error ? e.message : "Something went wrong.", request, startNow: Boolean(request.message.startNow) });
+        if (inflight.current !== ctl) return;
+        // Only our own words reach the student; anything else is logged (QA 2026-11-30: "E.reply?.trim is not a function").
+        const known = e instanceof PlannerCallError || e instanceof PlannerReplyError;
+        if (!known) console.warn("[planner] turn failed:", e);
+        setFailed({ error: known ? (e as Error).message : "Something went wrong. Please try again.", request, startNow: Boolean(request.message.startNow), retry: !(e instanceof PlannerCallError) || e.retry });
       } finally {
-        setBusy(false);
+        clearTimeout(timer);
+        if (inflight.current === ctl) {
+          inflight.current = null;
+          setBusy(false);
+        }
       }
     },
-    [turn, onReady, result],
+    [turn, onReady, result, mode],
   );
 
   /** One student turn: their bubble (unless it is a silent Start now), then the request. */
@@ -306,12 +337,21 @@ export function ChatPlanner({ mode, initialText, initialAttachment, onReady, onE
   return (
     <div className="flex h-full min-h-0 w-full flex-col bg-[var(--page)] text-[var(--text)]">
       <header className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-3 py-2.5 sm:px-5">
-        <button type="button" onClick={onExit} className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[0.88rem] text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
+        <button type="button" onClick={() => (messages.some((m) => m.role === "student") && !isReady ? setLeaving(true) : onExit())} className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[0.88rem] text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
           <ArrowLeft size={16} aria-hidden="true" /> Back
         </button>
         <h1 className="flex-1 truncate text-center text-[0.95rem] font-semibold">{title ?? (mode === "practice" ? "Plan your practice" : "Plan your lesson")}</h1>
         <span className="w-[68px]" aria-hidden="true" />
       </header>
+      {leaving && (
+        <div role="alertdialog" aria-label="Leave this plan?" className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-[0.9rem]">
+          <span className="text-[var(--text)]">Leave this plan? Your answers so far will be lost.</span>
+          <span className="flex gap-2">
+            <button type="button" autoFocus onClick={() => setLeaving(false)} className="rounded-full border border-[var(--border-strong)] px-3 py-1 text-[0.85rem] hover:border-[var(--accent)]">Keep planning</button>
+            <button type="button" onClick={() => { inflight.current?.abort(); onExit(); }} className="rounded-full bg-[var(--accent)] px-3 py-1 text-[0.85rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)]">Leave</button>
+          </span>
+        </div>
+      )}
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
         <div className="mx-auto flex w-full max-w-[720px] flex-col gap-6 px-4 pb-6 pt-6 sm:px-6" aria-label="Planning chat" role="region">
@@ -365,9 +405,9 @@ export function ChatPlanner({ mode, initialText, initialAttachment, onReady, onE
           {failed && !busy && (
             <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--danger)] px-4 py-3 text-[0.9rem]">
               <span className="min-w-0 flex-1 text-[var(--text)]">{failed.error}</span>
-              <button type="button" onClick={() => void run(failed.request)} className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] px-3 py-1.5 text-[0.85rem] hover:border-[var(--accent)]">
+              {failed.retry && <button type="button" onClick={() => void run(failed.request)} className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] px-3 py-1.5 text-[0.85rem] hover:border-[var(--accent)]">
                 <RotateCcw size={14} aria-hidden="true" /> Try again
-              </button>
+              </button>}
             </div>
           )}
           <div ref={endRef} />
@@ -413,6 +453,47 @@ export function ChatPlanner({ mode, initialText, initialAttachment, onReady, onE
       <style>{`@keyframes plannerIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}`}</style>
     </div>
   );
+}
+
+/**
+ * The chat inside its own error boundary (QA 2026-11-30: one bad piece replaced the whole app with "This page couldn't
+ * load"). A crash shows "Something went wrong" with Try again, which reopens the chat as it was last kept.
+ */
+export function ChatPlanner(props: ChatPlannerProps) {
+  const last = useRef<SavedChat | undefined>(props.saved);
+  // Try again reopens the chat from what was last kept (read in the tap, not while drawing).
+  const [restart, setRestart] = useState<{ round: number; saved?: SavedChat }>({ round: 0 });
+  const onSave = useCallback((chat: SavedChat) => {
+    last.current = chat;
+    props.onSave?.(chat);
+  }, [props.onSave]); // eslint-disable-line react-hooks/exhaustive-deps -- only the page's own save callback
+  return (
+    <PlannerBoundary key={restart.round} onExit={props.onExit} onRetry={() => setRestart((r) => ({ round: r.round + 1, saved: last.current }))}>
+      <ChatPlannerChat {...props} saved={restart.round ? restart.saved : props.saved} onSave={onSave} />
+    </PlannerBoundary>
+  );
+}
+
+class PlannerBoundary extends Component<{ children: ReactNode; onExit: () => void; onRetry: () => void }, { broken: boolean }> {
+  state = { broken: false };
+  static getDerivedStateFromError() {
+    return { broken: true };
+  }
+  componentDidCatch(error: unknown) {
+    console.warn("[planner] the chat crashed:", error);
+  }
+  render() {
+    if (!this.state.broken) return this.props.children;
+    return (
+      <div role="alert" className="flex h-full flex-col items-center justify-center gap-4 bg-[var(--page)] px-6 text-center text-[var(--text)]">
+        <p className="text-[1rem]">Something went wrong. Your answers are kept.</p>
+        <div className="flex gap-2">
+          <button type="button" onClick={this.props.onRetry} className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 text-[0.9rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)]"><RotateCcw size={14} aria-hidden="true" /> Try again</button>
+          <button type="button" onClick={this.props.onExit} className="rounded-full border border-[var(--border-strong)] px-4 py-2 text-[0.9rem] hover:border-[var(--accent)]">Back</button>
+        </div>
+      </div>
+    );
+  }
 }
 
 /**

@@ -278,7 +278,8 @@ export type DefaultsContext = {
 /** The level the profile gives this lesson: the subject's own level, else the student's Study level. */
 /** "None of these, it's all new to me" and the like: the chip that means nothing is known yet. */
 export const ALL_NEW_CHIP = /^(?:none|all[- ]?new)$|\bnone of (?:these|them|this)\b|\ball new\b|\bnothing yet\b|\bnew to me\b/i;
-const sameLabel = (a: string, b: string) => {
+/** Two part labels name the same part ("Base case" / "base cases"). */
+export const sameLabel = (a: string, b: string) => {
   const x = a.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const y = b.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   return Boolean(x && y) && (x === y || (x.length > 3 && y.length > 3 && (x.includes(y) || y.includes(x))));

@@ -399,6 +399,17 @@ export function mentionsAFile(text: string): boolean {
   return /\b(?:(?:questions?|ones|exercises?|problems?) like (?:this|these|that|those)|like (?:this|these) (?:ones?|questions?|exercises?)|this (?:photo|picture|pic|image|page|sheet|worksheet|exercise|handout|pdf|file)|these (?:pages|notes|photos|slides|sheets)|my (?:notes|pdf|file|slides|book|textbook|worksheet|handout|homework sheet|pages)|from (?:my|the|these) (?:notes|pdf|book|textbook|pages|slides|file)|strictly from|exactly what(?:'s| is) (?:in|on))\b/i.test(text);
 }
 
+/** Typed words that ask to stop planning and begin ("just start", "let's go", "start now please"). */
+export function wantsToStart(text: string): boolean {
+  return /\b(?:just (?:start|begin|go|make it|build it)|start (?:now|already|the (?:lesson|test))|let'?s (?:start|begin|go)\b(?! (?:with|from|by))|skip (?:the |these |all )?(?:questions|rest|planning)|no more questions)\b/i.test(text);
+}
+
+/** Typed words longer than a bare answer, or naming a teacher or quick checks: worth reading for plan values. */
+function saysMore(text: string): boolean {
+  const t = text.trim();
+  return t.split(/\s+/).length > 4 || /\b(?:aria|zara|kai|checks?|quiz|questions?|practi[cs]e)\b/i.test(t);
+}
+
 /** "What would you like to learn?" with the subjects from their profile as chips. */
 function subjectChips(card: StudentCard | null | undefined): PlannerUi | undefined {
   const subjects = (card?.subjects ?? []).filter(Boolean).slice(0, 6);
@@ -573,7 +584,7 @@ export async function runPlannerTurn(raw: PlannerTurnRequest, deps: AgentDeps, c
 
   /** The next card question, or — the card done — the plan (or the model, for anything still open). */
   const presentCard = async (lead: string, say: string): Promise<PlannerTurnResponse> => {
-    const next = slots.card ? cardUi(slots.card, slots) : null;
+    const next = slots.card ? cardUi(slots.card, slots, { remembered: ctx.rememberedTeacher }) : null;
     if (next) return finish(noteFor(lead, say, next.question), next.ui);
     slots = withProfileLevel(settle(slots), ctx, attachments);
     if (!missingMustHaves(slots, attachments).length) return readyNow(noteFor(lead, say, "Lovely, I have everything I need. Let's start!"));
@@ -605,6 +616,13 @@ export async function runPlannerTurn(raw: PlannerTurnRequest, deps: AgentDeps, c
     }
   };
 
+  // TYPED "just start please, a few checks" (QA 2026-11-30: ignored, and quick checks were asked again): what else it
+  // says is saved, then the plan starts with defaults, as the Start now button does.
+  if (slots.card?.pending.length && !req.message.choice?.length && wantsToStart(req.message.text)) {
+    await extract();
+    return startNow("Okay, I'm starting now!");
+  }
+
   if (src && slots.card?.pending.length && answersOpenItem(slots.card, req.message)) {
     // TYPED words at a step whose answer is a plan value ("5 easy questions, multiple choice only" at the topics step;
     // "make them a bit hard"): the model reads everything they say (QA 2026-11-29). Every step is still asked, as the
@@ -617,6 +635,9 @@ export async function runPlannerTurn(raw: PlannerTurnRequest, deps: AgentDeps, c
       if (slots.card && answeredBy(open, slots)) slots = { ...slots, card: { ...slots.card, pending: slots.card.pending.slice(1), asked: slots.card.asked + 1 } };
       return presentCard(lead, changed ? "Got it." : "");
     }
+    // Words typed at a goal or how-to-teach step can say more than its answer ("deeply please, and use Kai"): the
+    // model reads them for plan values first, so a later step shows them "As you said" (QA 2026-11-30).
+    if (!req.message.choice?.length && (open.kind === "goal" || open.kind === "teaching") && saysMore(req.message.text)) await extract();
     // An answer to the open card question: saved by code, no model call (the old card had none either).
     const a = answerCard(slots, req.message);
     slots = a.slots;

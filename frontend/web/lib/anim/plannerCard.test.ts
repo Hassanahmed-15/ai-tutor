@@ -210,3 +210,95 @@ test("with a PDF attached, an upload card offers only the phone's QR (owner 2026
   const withPhotos = await runPlannerTurn({ slots: { mode: "lesson", request: "x", source: { attachmentId: "f1", fidelity: "strict", scope: { kind: "whole" } } }, attachments: [photos], history: [{ role: "aria", text: "?" }], message: { text: "I have more pages" } }, { complete: offer });
   assert.deepEqual(withPhotos.ui?.kind === "upload" && withPhotos.ui.accept, ["file", "phone"]);
 });
+
+/* ── QA 2026-11-30 (BUG-01, 05, 07, 17, 18; BUG-02 16 the page's reply guard) ─────────────────────────────────── */
+import { wantsToStart } from "../planner/agent";
+import { cleanPlannerResponse, cleanUi } from "../../components/planner/response";
+
+test("BUG-01: what their words said is the FIRST chip, so tapping through keeps 8 / hard / IGCSE", () => {
+  const opts = { subtopics: ["Factorising"], levels: ["Cambridge IGCSE Mathematics (0580)"], suggestion: { count: 5, mix: { easy: 3, medium: 1, hard: 1 }, styles: ["short" as const], minutes: 20 } };
+  let slots: PlannerSlots = { mode: "practice", topic: "Quadratic equations", level: "IGCSE", count: 8, difficulty: "hard", styles: ["mcq"], minutes: null };
+  slots = { ...slots, card: practiceCard("Quadratic equations", opts, slots) };
+  const firstChip = () => {
+    const ui = cardUi(slots.card!, slots)!.ui;
+    assert.equal(ui.kind, "options");
+    return ui.kind === "options" ? ui.options[0] : { label: "" };
+  };
+  for (let i = 0; i < 6; i++) {
+    const o = firstChip();
+    slots = answerCard(slots, { text: o.label, choice: [o.value ?? o.label] }).slots;
+  }
+  assert.equal(slots.level, "IGCSE");
+  assert.equal(slots.count, 8);
+  assert.equal(slots.difficulty, "hard");
+  assert.deepEqual(slots.styles, ["mcq"]);
+  assert.equal(slots.minutes, null);
+});
+
+test("BUG-01: a count they said that no chip offers is offered first", () => {
+  const c = practiceCard("T", { subtopics: [], levels: [], suggestion: null } as never, { mode: "practice" });
+  const count = c.pending.find((i) => i.kind === "count")!;
+  const out = markSaid(count, count.options, { mode: "practice", count: 12 });
+  assert.equal(out[0].label, "12 questions");
+  assert.match(out[0].description ?? "", /As you said/);
+});
+
+test("BUG-01: a lesson's Kai and 'lots of checks' come first on their questions", () => {
+  const c = card();
+  const slots: PlannerSlots = { mode: "lesson", topic: "Photosynthesis", teacher: "kai", practice: "lots", card: { ...c, pending: c.pending.filter((i) => i.kind === "teaching").slice(1) } };
+  const practice = cardUi(slots.card!, slots)!.ui;
+  assert.equal(practice.kind === "options" && practice.about, "practice", "BUG-17: tagged with what it settles");
+  assert.match(practice.kind === "options" ? practice.options[0].label : "", /lots/i);
+  const teacher = cardUi({ ...slots.card!, pending: slots.card!.pending.slice(1) }, slots)!.ui;
+  assert.equal(teacher.kind === "options" && teacher.about, "teacher");
+  assert.equal(teacher.kind === "options" ? teacher.options[0].value : "", "kai");
+});
+
+test("BUG-18: a remembered teacher is not marked 'As you said'", () => {
+  const c = card();
+  const slots: PlannerSlots = { mode: "lesson", topic: "P", teacher: "zara", card: { ...c, pending: c.pending.slice(-1) } };
+  const ui = cardUi(slots.card!, slots, { remembered: "zara" })!.ui;
+  assert.ok(ui.kind === "options" && !ui.options.some((o) => /As you said/.test(o.description ?? "")));
+});
+
+test("BUG-05: a part their words placed ('base cases confuse me') is not a chip and stays shaky", () => {
+  const parts: IntakePart[] = [
+    { id: "a", label: "Recursive calls", check: null },
+    { id: "b", label: "Base cases", check: null },
+    { id: "c", label: "The call stack", check: null },
+  ];
+  const c = lessonCard({ topic: "Recursion", parts });
+  let slots: PlannerSlots = { mode: "lesson", topic: "Recursion", known: { allNew: false, parts: [{ label: "base case", status: "shaky" }] }, card: c };
+  const ui = cardUi(slots.card!, slots)!.ui;
+  assert.ok(ui.kind === "options" && !ui.options.some((o) => /base case/i.test(o.label)));
+  slots = answerCard(slots, { text: "Recursive calls", choice: ["Recursive calls"] }).slots;
+  assert.deepEqual(slots.known!.parts.find((p) => /base/i.test(p.label))?.status, "shaky");
+  assert.equal(slots.known!.parts.find((p) => p.label === "Recursive calls")?.status, "known");
+});
+
+test("BUG-01 (FUN-07): typed 'just start please, a few checks' starts the plan, with some checks", async () => {
+  assert.ok(wantsToStart("just start please, a few checks"));
+  assert.ok(wantsToStart("let's go"));
+  assert.ok(!wantsToStart("let's start with the basics"));
+  assert.ok(!wantsToStart("start from the definition"));
+  const c = card();
+  const slots: PlannerSlots = { mode: "lesson", topic: "Photosynthesis", request: "photosynthesis", level: "IGCSE", goal: "exam", card: { ...c, pending: c.pending.filter((i) => i.kind === "teaching") } };
+  const r = await runPlannerTurn(turn(slots, { text: "just start please, a few checks" }, [{ role: "aria", text: "How deep?" }]), { complete: extractOnly({ practice: "some" }), cardSources: sources([]) }, { teachers: ["aria", "zara", "kai"] });
+  assert.equal(r.ui?.kind, "ready");
+  assert.equal(r.slots.practice, "some");
+});
+
+test("BUG-02/16: malformed replies are made safe or refused, never drawn as they are", () => {
+  const prev: PlannerSlots = { mode: "lesson", topic: "T" };
+  assert.equal(cleanUi({ kind: "options", options: "nope" }), undefined);
+  assert.deepEqual(cleanUi({ kind: "options", options: [null, { value: "a" }, { label: "Real" }] }), { kind: "options", question: "", options: [{ label: "Real" }], allowOther: true });
+  assert.deepEqual(cleanUi({ kind: "ready" }), { kind: "ready", summary: "Your plan is ready." });
+  assert.deepEqual(cleanUi({ kind: "upload" }), { kind: "upload", prompt: "Add your pages", accept: ["file", "phone"], purpose: "teach-from" });
+  const many = cleanUi({ kind: "options", options: Array.from({ length: 17 }, (_, i) => ({ label: `o${i}` })) });
+  assert.equal(many?.kind === "options" && many.options.length, 12);
+  assert.throws(() => cleanPlannerResponse({}, "lesson", prev));
+  assert.throws(() => cleanPlannerResponse({ reply: 42 }, "lesson", prev));
+  assert.deepEqual(cleanPlannerResponse({ reply: "Hi", slots: null }, "lesson", prev).slots, prev);
+  const known = cleanPlannerResponse({ reply: "Hi", slots: { mode: "lesson", known: { parts: "oops" } } }, "lesson", prev).slots;
+  assert.ok(!known.known || Array.isArray(known.known.parts));
+});

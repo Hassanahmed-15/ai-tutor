@@ -73,6 +73,28 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
     // eslint-disable-next-line react-hooks/set-state-in-effect -- sessionStorage exists only after mount: one-time restore
     if (kept) setChat({ mode: kept.mode, key: Date.now(), saved: kept.chat });
   }, []);
+  // The open chat is a browser history entry ("#plan"), so the browser's Back (or Android's back gesture) comes home
+  // and keeps the chat, and Forward opens it again (QA 2026-11-30: Back left the app and the plan was lost).
+  const chatOpen = Boolean(chat);
+  useEffect(() => {
+    if (chatOpen && window.location.hash !== "#plan") window.history.pushState(null, "", `${window.location.pathname}${window.location.search}#plan`);
+  }, [chatOpen]);
+  useEffect(() => {
+    const onPop = () => {
+      if (window.location.hash === "#plan") {
+        const kept = keptChat();
+        if (kept) setChat((c) => c ?? { mode: kept.mode, key: Date.now(), saved: kept.chat });
+      } else setChat(null);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  /** The chat's own Back (confirmed in the chat): the plan is dropped and its history entry with it. */
+  function leaveChat() {
+    clearKeptChat();
+    setChat(null);
+    if (window.location.hash === "#plan") window.history.back();
+  }
   const fileRef = useRef<HTMLInputElement>(null);
   const briefRef = useRef<HTMLTextAreaElement>(null);
   const dragDepth = useRef(0);
@@ -204,7 +226,7 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
             saved={chat.saved}
             onSave={(kept) => keepChat(chat.mode, kept)}
             onReady={(result) => { void planReady(result).catch(() => setChatError("Couldn't start that. Please try Start again.")); }}
-            onExit={() => { clearKeptChat(); setChat(null); }}
+            onExit={leaveChat}
           />
         </div>
       </div>

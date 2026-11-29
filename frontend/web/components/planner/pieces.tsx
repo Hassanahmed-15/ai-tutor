@@ -6,7 +6,7 @@
  * tokens only (--surface, --border, --accent, --text…), Tailwind classes, no globals.css.
  */
 import { useEffect, useRef, useState, type DragEvent } from "react";
-import { ArrowRight, Check, FileText, Image as ImageIcon, Loader2, Pencil, Play, Presentation, Smartphone, Sparkles, TriangleAlert, Upload, X } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, FileText, Image as ImageIcon, Loader2, Pencil, Play, Presentation, Smartphone, Sparkles, TriangleAlert, Upload, X } from "lucide-react";
 import { revealedText, type StripChip } from "./strip";
 import type { Attachment, PlannerUi } from "./types";
 
@@ -62,8 +62,9 @@ export function ThinkingDots() {
   );
 }
 
+// Long words wrap inside the chip (QA 2026-11-30: a 100-character chemistry term spilled over its neighbours).
 const chipBase =
-  "border text-left text-[0.92rem] leading-tight transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:opacity-50";
+  "min-w-0 max-w-full break-words [overflow-wrap:anywhere] border text-left text-[0.92rem] leading-tight transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:opacity-50";
 
 export function OptionsPiece({ ui, disabled, onChoose, onOther }: { ui: Extract<PlannerUi, { kind: "options" }>; disabled: boolean; onChoose: (values: string[], labels: string[]) => void; onOther: () => void }) {
   // Picked BY POSITION (QA 2026-11-29: four chips sharing the value "Page 1" all ticked at one tap).
@@ -90,9 +91,9 @@ export function OptionsPiece({ ui, disabled, onChoose, onOther }: { ui: Extract<
               onClick={() => (ui.multi ? toggle(i) : onChoose([v], [o.label]))}
               className={`${chipBase} ${rich ? "rounded-2xl px-4 py-3" : "rounded-full px-3.5 py-2"} ${on ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]" : "border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)]"}`}
             >
-              <span className="flex items-center gap-1.5 font-medium">
+              <span className="flex min-w-0 items-center gap-1.5 font-medium">
                 {ui.multi && <span className={`grid size-4 shrink-0 place-items-center rounded-[5px] border ${on ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-on)]" : "border-[var(--border-strong)]"}`}>{on && <Check size={11} strokeWidth={3} />}</span>}
-                {o.label}
+                <span className="min-w-0">{o.label}</span>
               </span>
               {o.description && <span className="mt-0.5 block text-[0.8rem] font-normal text-[var(--text-muted)]">{o.description}</span>}
             </button>
@@ -158,7 +159,7 @@ export function ReadyPiece({ ui, disabled, onStart }: { ui: Extract<PlannerUi, {
         <ul className="mt-2 grid gap-1 text-[0.92rem] text-[var(--text)] sm:grid-cols-2">
           {parts.map((p) => {
             const i = p.indexOf(": ");
-            return <li key={p} className="min-w-0">{i > 0 ? <><span className="text-[var(--text-muted)]">{p.slice(0, i)}:</span> {p.slice(i + 2)}</> : p}</li>;
+            return <li key={p} className="min-w-0 break-words [overflow-wrap:anywhere]">{i > 0 ? <><span className="text-[var(--text-muted)]">{p.slice(0, i)}:</span> {p.slice(i + 2)}</> : p}</li>;
           })}
         </ul>
       ) : (
@@ -175,11 +176,17 @@ export function ReadyPiece({ ui, disabled, onStart }: { ui: Extract<PlannerUi, {
 }
 
 export function PlanStrip({ chips, onChip, onStartNow, startLabel, disabled }: { chips: StripChip[]; onChip: (c: StripChip) => void; onStartNow: () => void; startLabel: string; disabled: boolean }) {
+  // On a phone the full plan took 44% of the screen (QA 2026-11-30): there it folds into "Your plan (8)", opened on a tap.
+  const [open, setOpen] = useState(false);
   return (
-    <div className="flex items-start gap-2">
-      {/* Chips WRAP (QA 2026-11-29: a sideways scroll hid Teacher and the rest off the edge with no hint). */}
-      {/* Every chip shows (QA 2026-11-29: a 2-row cap hid Source, Practice and Teacher behind an unseen scroll). */}
-      <div className="flex min-w-0 flex-1 flex-wrap gap-1.5 py-1" role="list" aria-label="Your plan so far">
+    <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1 sm:flex-nowrap">
+      {chips.length > 0 && (
+        <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-controls="plan-strip-chips" className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[0.78rem] font-medium text-[var(--text)] hover:border-[var(--accent)] sm:hidden">
+          Your plan ({chips.length}) <ChevronDown size={13} className={`transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+        </button>
+      )}
+      {/* Chips WRAP (QA 2026-11-29: a sideways scroll hid Teacher and the rest off the edge with no hint); opened on a phone they take the full width under the row. */}
+      <div id="plan-strip-chips" className={`${chips.length && !open ? "hidden sm:flex" : "flex"} order-last w-full min-w-0 flex-wrap gap-1.5 py-1 sm:order-none sm:w-auto sm:flex-1 ${open ? "max-h-[30vh] overflow-y-auto sm:max-h-none sm:overflow-visible" : ""}`} role="list" aria-label="Your plan so far">
         {chips.length ? (
           chips.map((c) => (
             <button
@@ -187,18 +194,19 @@ export function PlanStrip({ chips, onChip, onStartNow, startLabel, disabled }: {
               role="listitem"
               type="button"
               onClick={() => onChip(c)}
-              title={`Change ${c.thing}`}
+              title={`Change ${c.thing}: ${c.value}`}
               aria-label={`${c.label}: ${c.value}. Change ${c.thing}`}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[0.78rem] text-[var(--text)] hover:border-[var(--accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+              className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[0.78rem] text-[var(--text)] hover:border-[var(--accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
             >
-              <span className="text-[var(--text-muted)]">{c.label}</span>
-              <span className="font-medium">{c.value}</span>
+              <span className="shrink-0 text-[var(--text-muted)]">{c.label}</span>
+              <span className="min-w-0 truncate font-medium">{c.value}</span>
             </button>
           ))
         ) : (
           <span className="px-1 text-[0.78rem] text-[var(--text-faint)]">Your plan builds here as we talk</span>
         )}
       </div>
+      <span className="flex-1 sm:hidden" aria-hidden="true" />
       <button type="button" disabled={disabled} onClick={onStartNow} className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--accent)] px-3 py-1.5 text-[0.8rem] font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-soft)] disabled:opacity-40">
         <Play size={12} aria-hidden="true" fill="currentColor" /> {startLabel}
       </button>

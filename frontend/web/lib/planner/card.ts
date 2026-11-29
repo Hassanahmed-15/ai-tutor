@@ -13,8 +13,8 @@ import { ALL_NEW, INTAKE_QUESTION, MAX_INTAKE_CHECKS, NOT_SURE, gradeCheck, type
 import { practiceValue, teachingChoices, withPracticeQuestion, type TeachingChoice, type TeachingQuestion } from "../teachingQuestions";
 import { TEACHERS, TEACHER_QUESTION_ID, teacherQuestion } from "../teachers";
 import type { PlanOptions, Style } from "../practice/types";
-import type { CardItem, PlanCard, PlannerOption, PlannerSlots, PlannerUi, TeacherKey } from "./types";
-import { knownFromChips, plannerTrait } from "./worksheet";
+import type { CardItem, ChipAbout, PlanCard, PlannerOption, PlannerSlots, PlannerUi, TeacherKey } from "./types";
+import { knownFromChips, plannerTrait, sameLabel } from "./worksheet";
 
 const norm = (t: string | undefined) => (t ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
@@ -150,8 +150,22 @@ export function slotItem(item: CardItem | undefined): boolean {
 
 /* ── asking ─────────────────────────────────────────────────────────────────────────────────────────────── */
 
+/** What each card question settles, as the chips' `about` (QA 2026-11-30: practice and teacher came back "other"). */
+function aboutOf(item: CardItem): ChipAbout {
+  if (item.kind === "parts") return "known";
+  if (item.kind === "goal" || item.kind === "count" || item.kind === "difficulty" || item.kind === "level") return item.kind;
+  if (item.teaching?.kind === "practice") return "practice";
+  if (item.teaching?.id === TEACHER_QUESTION_ID) return "teacher";
+  return "other";
+}
+
+/** Parts their own words already placed (known or shaky): never offered again as "what you know" chips. */
+function placedParts(slots: PlannerSlots): string[] {
+  return (slots.known?.parts ?? []).filter((p) => p.status !== "new").map((p) => p.label);
+}
+
 /** The open question as a chat turn: the card's own words, its chips. */
-export function cardUi(card: PlanCard, slots: PlannerSlots): { question: string; ui: PlannerUi } | null {
+export function cardUi(card: PlanCard, slots: PlannerSlots, opts: { remembered?: string | null } = {}): { question: string; ui: PlannerUi } | null {
   const item = card.pending[0];
   if (!item) return null;
   let options = item.options;
@@ -160,19 +174,27 @@ export function cardUi(card: PlanCard, slots: PlannerSlots): { question: string;
     const minutes = card.examMinutes ? Math.max(5, Math.round((card.examMinutes * count) / 5) * 5) : Math.max(10, Math.round((count * 3) / 5) * 5);
     options = [{ label: "Untimed", description: "Take as long as you need", value: "untimed" }, { label: `Timed like the exam (${minutes} min)`, description: "A countdown, as in the exam room", value: String(minutes) }];
   }
-  options = markSaid(item, options, slots);
+  if (item.kind === "parts") {
+    // "base cases confuse me" is already placed (shaky): not offered as a chip that would make it "known" or "new".
+    const placed = placedParts(slots);
+    options = options.filter((o) => o.label === ALL_NEW || !placed.some((p) => sameLabel(p, o.label)));
+  }
+  options = markSaid(item, options, slots, opts);
   return {
     question: item.question,
-    ui: { kind: "options", question: headerOf(item), options, ...(item.multi ? { multi: true } : {}), allowOther: !item.noOther, about: item.kind === "parts" ? "known" : "other" },
+    ui: { kind: "options", question: headerOf(item), options, ...(item.multi ? { multi: true } : {}), allowOther: !item.noOther, about: aboutOf(item) },
   };
 }
 
 const SAID = "As you said";
 /**
- * Every question is still asked (owner: exactly as before), but a chip that is what their own words already said is
- * marked "As you said" (QA 2026-11-29 found re-asked answers lost): "8 questions", "a bit hard", "multiple choice only".
+ * Every question is still asked (owner: exactly as before), but the chip that is what their own words already said is
+ * marked "As you said" AND comes first (QA 2026-11-30: "8 questions, hard" tapped through on the first chips became
+ * 5 easy ones). A level or count they said that no chip offers is added as its own first chip.
  */
-export function markSaid(item: CardItem, options: PlannerOption[], slots: PlannerSlots): PlannerOption[] {
+export function markSaid(item: CardItem, options: PlannerOption[], slots: PlannerSlots, opts: { remembered?: string | null } = {}): PlannerOption[] {
+  // A remembered teacher is not something they said: its chip already says "your teacher last time" and comes first.
+  const teacherSaid = Boolean(slots.teacher) && slots.teacher !== (opts.remembered ?? "").toLowerCase();
   const said = (o: PlannerOption): boolean => {
     const v = (o.value ?? "").toLowerCase();
     switch (item.kind) {
@@ -184,12 +206,20 @@ export function markSaid(item: CardItem, options: PlannerOption[], slots: Planne
       case "topics": return Boolean(slots.focus?.length) && slots.focus!.some((f) => norm(f) === norm(o.label));
       case "teaching":
         if (item.teaching?.kind === "practice") return Boolean(slots.practice) && practiceValue(o) === slots.practice;
-        if (item.teaching?.id === TEACHER_QUESTION_ID) return Boolean(slots.teacher) && v === slots.teacher;
+        if (item.teaching?.id === TEACHER_QUESTION_ID) return teacherSaid && v === slots.teacher;
         return false;
       default: return false;
     }
   };
-  return options.map((o) => (said(o) ? { ...o, description: o.description ? `${SAID} · ${o.description}` : SAID } : o));
+  let list = options;
+  // What they said, offered as a chip when none of the card's chips is it ("for IGCSE", "12 questions").
+  if (item.kind === "level") {
+    const theirs = slots.exam ?? slots.level;
+    if (theirs && !list.some(said)) list = [{ label: theirs.slice(0, 80) }, ...list];
+  }
+  if (item.kind === "count" && slots.count !== undefined && !list.some(said)) list = [{ label: `${slots.count} questions`, value: String(slots.count) }, ...list];
+  const marked = list.map((o) => (said(o) ? { ...o, description: o.description ? `${SAID} · ${o.description}` : SAID } : o));
+  return [...marked.filter((o) => o.description?.startsWith(SAID)), ...marked.filter((o) => !o.description?.startsWith(SAID))];
 }
 
 function headerOf(item: CardItem): string {
@@ -256,7 +286,9 @@ export function answerCard(slots: PlannerSlots, message: { text: string; choice?
       break;
     }
     case "parts": {
-      const parts = card.parts ?? [];
+      const placed = placedParts(s);
+      // Only the chips shown were offered: a part their words placed was not (cardUi), so it keeps its status.
+      const parts = (card.parts ?? []).filter((p) => !placed.some((x) => sameLabel(x, p.label)));
       const offered = parts.map((p) => p.label);
       let ticked: string[];
       if (chosen.length || choice.length) ticked = labels.filter((l) => l !== ALL_NEW);

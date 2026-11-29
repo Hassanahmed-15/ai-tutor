@@ -6,10 +6,10 @@ import { mergeLearnerBasics } from "@/lib/learnerBasics";
 import { voiceCatalog } from "@/lib/voices";
 import { withSpendScope } from "@/lib/spend/scope";
 import { runPlannerTurn, sanitizeTurnRequest } from "@/lib/planner/agent";
-import { plannerDeps } from "@/lib/planner/server";
+import { getAttachment, plannerDeps } from "@/lib/planner/server";
 import { cardSourcesFor } from "@/lib/planner/cardSources";
 import { TEACHER_KEYS } from "@/lib/planner/worksheet";
-import type { TeacherKey } from "@/lib/planner/types";
+import type { Attachment, TeacherKey } from "@/lib/planner/types";
 
 /**
  * POST /api/planner/turn — one turn of the chat planner (docs/chat-planner.md). Behind CHAT_PLANNER=on (404
@@ -37,6 +37,16 @@ async function cardFor(topic: string, learner: unknown): Promise<StudentCard | n
   }
 }
 
+/** The stored copy of each attachment the page names, kept only when it is the caller's; its purpose may be the page's. */
+async function ownAttachments(sent: Attachment[], userId: string): Promise<Attachment[]> {
+  const found = await Promise.all(sent.map(async (a) => {
+    const kept = await getAttachment(a.id, userId).catch(() => null);
+    if (!kept) return null;
+    return { ...kept.attachment, ...(a.purpose && !kept.attachment.purpose ? { purpose: a.purpose } : {}) };
+  }));
+  return found.filter((a): a is Attachment => Boolean(a));
+}
+
 export async function POST(req: Request) {
   if (process.env.CHAT_PLANNER !== "on") return NextResponse.json({ error: "Not found" }, { status: 404 });
   if (!process.env.OPENAI_API_KEY) return NextResponse.json({ error: "OPENAI_API_KEY not set." }, { status: 503 });
@@ -44,10 +54,15 @@ export async function POST(req: Request) {
   if (!caller) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
 
   const started = Date.now();
-  const body = sanitizeTurnRequest(await req.json().catch(() => ({})));
+  const raw: unknown = await req.json().catch(() => undefined);
+  if (raw === undefined) return NextResponse.json({ error: "The request body must be JSON." }, { status: 400 });
+  const body = sanitizeTurnRequest(raw);
   if (!body.message.text && !body.message.choice?.length && !body.message.attachmentId && !body.message.startNow) {
     return NextResponse.json({ error: "message is required" }, { status: 400 });
   }
+  // Attachments are THIS student's files as the server stored them (QA 2026-11-30: a made-up id, documentId and
+  // excerpt from the page became the plan's source). Only an id the page sends counts, and only its own upload.
+  body.attachments = await ownAttachments(body.attachments, caller.userId);
   const card = await cardFor(`${body.slots.topic ?? ""} ${body.slots.request ?? body.message.text}`.trim().slice(0, 300), body.learner);
   const offered = voiceCatalog().map((v) => v.key).filter((k): k is TeacherKey => (TEACHER_KEYS as string[]).includes(k));
   const teachers: TeacherKey[] = offered.length ? offered : ["aria"];
@@ -71,7 +86,9 @@ export async function POST(req: Request) {
     if (out === "timeout") return NextResponse.json({ error: "Aria took too long to reply. Please try again." }, { status: 504 });
     return NextResponse.json(out);
   } catch (err) {
-    return NextResponse.json({ error: err instanceof Error ? err.message : "The planner failed" }, { status: 502 });
+    // The details go to the log, not the student (QA 2026-11-30: raw server text was shown in the chat).
+    console.warn("[planner] turn failed:", err instanceof Error ? err.message.slice(0, 300) : String(err).slice(0, 300));
+    return NextResponse.json({ error: "Aria couldn't answer just now. Please try again." }, { status: 502 });
   } finally {
     clearTimeout(timer);
   }

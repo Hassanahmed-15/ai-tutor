@@ -22,14 +22,38 @@ async function errorText(res: Response, fallback: string): Promise<string> {
   return fallback;
 }
 
-export const defaultTurn: TurnFn = async (request: PlannerTurnRequest): Promise<PlannerTurnResponse> => {
-  const res = await fetch("/api/planner/turn", {
-    method: "POST",
-    headers: { "content-type": "application/json", ...spendHeader() },
-    body: JSON.stringify(request),
-  });
-  if (!res.ok) throw new Error(await errorText(res, `Aria could not answer (${res.status}).`));
-  return (await res.json()) as PlannerTurnResponse;
+/** A turn that failed in a way the student can act on; `retry: false` when Try again cannot help (a used-up budget). */
+export class PlannerCallError extends Error {
+  constructor(message: string, readonly retry = true) {
+    super(message);
+  }
+}
+
+/** The server bounds a turn at 50 s (app/api/planner/turn); past this the page stops waiting (QA 2026-11-30: 70 s of "…"). */
+export const TURN_TIMEOUT_MS = 60_000;
+
+export const defaultTurn: TurnFn = async (request: PlannerTurnRequest, opts): Promise<PlannerTurnResponse> => {
+  let res: Response;
+  try {
+    res = await fetch("/api/planner/turn", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...spendHeader() },
+      body: JSON.stringify(request),
+      signal: opts?.signal,
+    });
+  } catch (e) {
+    if (opts?.signal?.aborted) throw e;
+    // "Failed to fetch" means nothing to a student (QA 2026-11-30).
+    throw new PlannerCallError("I can't reach Aria right now. Check your internet connection and try again.");
+  }
+  if (res.status === 429) throw new PlannerCallError(await errorText(res, "You've used today's planning allowance. It resets tomorrow."), false);
+  if (res.status === 401) throw new PlannerCallError("Please sign in again to keep planning.", false);
+  if (!res.ok) throw new PlannerCallError(res.status < 500 ? await errorText(res, "Aria couldn't answer just now. Please try again.") : "Aria couldn't answer just now. Please try again.");
+  try {
+    return (await res.json()) as PlannerTurnResponse;
+  } catch {
+    throw new PlannerCallError("Aria's reply didn't come through. Please try again.");
+  }
 };
 
 /** A file goes up as form data (XHR, for the upload progress); a phone capture as `{ documentId }`. */

@@ -108,6 +108,8 @@ function parseCapture(body: Record<string, unknown>): Parsed {
   const documentId = typeof body.documentId === "string" ? body.documentId : "";
   const images = documentId ? getDocumentImages(documentId) : null;
   const given = body.parse && typeof body.parse === "object" ? (body.parse as Record<string, unknown>) : null;
+  // Nothing sent at all is a bad request, not photos that expired (QA 2026-11-30).
+  if (!documentId && !given) return { ok: false, response: NextResponse.json({ error: "Send a file, or a documentId from a phone capture." }, { status: 400 }) };
   const hasParse = Boolean(given && isSuprnotesLessonInput(given.sourceDocument));
   if (!images && !hasParse) return { ok: false, response: NextResponse.json({ error: "Those photos are no longer here. Please take them again." }, { status: 404 }) };
   const parse = fullParseOf({ ...(given ?? {}), documentId: images ? documentId : null });
