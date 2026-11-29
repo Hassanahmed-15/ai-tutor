@@ -750,7 +750,9 @@ export async function runPlannerTurn(raw: PlannerTurnRequest, deps: AgentDeps, c
         const accept = (Array.isArray(args.accept) ? args.accept : []).filter((x): x is "file" | "phone" => x === "file" || x === "phone");
         const purpose = (["teach-from", "example-questions", "answers"] as const).find((p) => p === args.purpose) ?? "teach-from";
         const reply = text(args.reply, 600) || text(args.prompt, 300);
-        ended = finish(reply || "You can add a file or take photos with your phone.", { kind: "upload", prompt: text(args.prompt, 200) || reply, accept: accept.length ? [...new Set(accept)] : ["file", "phone"], purpose });
+        // A PDF is already attached: only the phone's QR (owner 2026-11-30: no second PDF).
+        const offered: Array<"file" | "phone"> = attachments.some((a) => a.kind === "pdf") ? ["phone"] : accept.length ? [...new Set(accept)] : ["file", "phone"];
+        ended = finish(reply || (offered.includes("file") ? "You can add a file or take photos with your phone." : "You can take photos of the pages with your phone."), { kind: "upload", prompt: text(args.prompt, 200) || reply, accept: offered, purpose });
       } else if (call.name === "ready") {
         slots = withProfileLevel(slots, ctx, attachments);
         const missing = missingMustHaves(slots, attachments);

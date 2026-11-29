@@ -200,3 +200,13 @@ test("the upload card first; Start now refuses no subject; a practice file place
   assert.equal(notes.slots.source?.attachmentId, "p1");
   assert.equal(notes.slots.source?.fidelity, undefined);
 });
+
+test("with a PDF attached, an upload card offers only the phone's QR (owner 2026-11-30: no second PDF)", async () => {
+  const pdf = { id: "f1", kind: "pdf" as const, name: "notes.pdf", purpose: "teach-from" as const };
+  const offer: Complete = async () => ({ content: null, toolCalls: [{ id: "o", name: "offer_upload", arguments: JSON.stringify({ reply: "Add the other pages too?", prompt: "More pages", accept: ["file", "phone"], purpose: "teach-from" }) }], costUsd: 0 });
+  const withPdf = await runPlannerTurn({ slots: { mode: "lesson", request: "x", source: { attachmentId: "f1", fidelity: "strict", scope: { kind: "whole" } } }, attachments: [pdf], history: [{ role: "aria", text: "?" }], message: { text: "I have more pages" } }, { complete: offer });
+  assert.deepEqual(withPdf.ui?.kind === "upload" && withPdf.ui.accept, ["phone"]);
+  const photos = { ...pdf, kind: "photos" as const };
+  const withPhotos = await runPlannerTurn({ slots: { mode: "lesson", request: "x", source: { attachmentId: "f1", fidelity: "strict", scope: { kind: "whole" } } }, attachments: [photos], history: [{ role: "aria", text: "?" }], message: { text: "I have more pages" } }, { complete: offer });
+  assert.deepEqual(withPhotos.ui?.kind === "upload" && withPhotos.ui.accept, ["file", "phone"]);
+});

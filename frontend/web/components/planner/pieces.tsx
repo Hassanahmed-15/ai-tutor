@@ -115,22 +115,23 @@ export function OptionsPiece({ ui, disabled, onChoose, onOther }: { ui: Extract<
 
 export function UploadPiece({ ui, disabled, upload, onPickFile, onDropFile, onPhone }: { ui: Extract<PlannerUi, { kind: "upload" }>; disabled: boolean; upload: PendingUpload | null; onPickFile: () => void; onDropFile: (f: File) => void; onPhone: () => void }) {
   const [over, setOver] = useState(false);
+  const files = ui.accept.includes("file");
   const drop = (e: DragEvent) => {
     e.preventDefault();
     setOver(false);
     const f = e.dataTransfer.files?.[0];
-    if (f && !disabled) onDropFile(f);
+    if (f && !disabled && files) onDropFile(f);
   };
   return (
     <div
-      onDragOver={(e) => { e.preventDefault(); setOver(true); }}
+      onDragOver={(e) => { e.preventDefault(); if (files) setOver(true); }}
       onDragLeave={() => setOver(false)}
       onDrop={drop}
       className={`mt-3 rounded-2xl border-2 border-dashed p-5 text-center transition-colors ${over ? "border-[var(--accent)] bg-[var(--accent-soft)]" : "border-[var(--border-strong)] bg-[var(--surface)]"}`}
     >
       <Upload size={22} className="mx-auto text-[var(--accent)]" aria-hidden="true" />
       <p className="mt-2 text-[0.95rem] font-medium text-[var(--text)]">{ui.prompt}</p>
-      <p className="mt-0.5 text-[0.8rem] text-[var(--text-muted)]">PDF, slides or photos — drop it here</p>
+      <p className="mt-0.5 text-[0.8rem] text-[var(--text-muted)]">{files ? "PDF, slides or photos — drop it here" : "Photograph the pages with your phone"}</p>
       {upload && <div className="mx-auto mt-3 max-w-[320px]"><AttachmentChip upload={upload} /></div>}
       <div className="mt-4 flex flex-wrap justify-center gap-2">
         {ui.accept.includes("file") && (

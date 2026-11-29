@@ -298,6 +298,9 @@ export function ChatPlanner({ mode, initialText, initialAttachment, onReady, onE
   };
 
   const chips = useMemo(() => stripChips(slots, attachments), [slots, attachments]);
+  // A PDF is already here (owner 2026-11-30: "it doesn't make sense to have double pdf"): no second file picker, only
+  // the phone's QR for photographed pages.
+  const hasPdf = attachments.some((a) => a.kind === "pdf") || pending?.attachment?.kind === "pdf";
   const onChip = (c: StripChip) => focusBox(changePrompt(c));
 
   return (
@@ -342,7 +345,7 @@ export function ChatPlanner({ mode, initialText, initialAttachment, onReady, onE
                   {latest && activeUi && (
                     <div className="motion-safe:animate-[plannerIn_240ms_ease-out]">
                       {activeUi.kind === "options" && <OptionsPiece key={m.id} ui={activeUi} disabled={busy} onChoose={(v, l) => choose(v, l, activeUi)} onOther={() => { setOtherHint(true); focusBox(); }} />}
-                      {activeUi.kind === "upload" && <UploadPiece ui={activeUi} disabled={busy || Boolean(cardUpload && !cardUpload.error)} upload={cardUpload} onPickFile={() => pickFile("card")} onDropFile={(f) => void upload(f, "card", activeUi.purpose)} onPhone={() => setPhone("card")} />}
+                      {activeUi.kind === "upload" && <UploadPiece ui={hasPdf ? { ...activeUi, accept: ["phone"] } : activeUi} disabled={busy || Boolean(cardUpload && !cardUpload.error)} upload={cardUpload} onPickFile={() => pickFile("card")} onDropFile={(f) => void upload(f, "card", activeUi.purpose)} onPhone={() => setPhone("card")} />}
                       {activeUi.kind === "ready" && <ReadyPiece ui={activeUi} disabled={busy} onStart={startFromCard} />}
                     </div>
                   )}
@@ -388,9 +391,9 @@ export function ChatPlanner({ mode, initialText, initialAttachment, onReady, onE
               className="block max-h-[200px] w-full resize-none bg-transparent px-1 text-[1rem] leading-[1.5] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)]"
             />
             <div className="mt-1.5 flex items-center gap-1">
-              <button type="button" onClick={() => pickFile("composer")} disabled={busy} aria-label="Attach a PDF, slides or photo" title="Attach a PDF, slides or photo" className="grid size-9 place-items-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
+              {!hasPdf && <button type="button" onClick={() => pickFile("composer")} disabled={busy} aria-label="Attach a PDF, slides or photo" title="Attach a PDF, slides or photo" className="grid size-9 place-items-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
                 <Paperclip size={18} aria-hidden="true" />
-              </button>
+              </button>}
               <button type="button" onClick={() => setPhone("composer")} disabled={busy} aria-label="Use my phone to take photos" title="Use my phone (QR)" className="grid size-9 place-items-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
                 <Smartphone size={18} aria-hidden="true" />
               </button>
