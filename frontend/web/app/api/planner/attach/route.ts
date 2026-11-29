@@ -151,7 +151,8 @@ export async function POST(req: Request) {
   if (!parsed.ok) return parsed.response;
 
   let attachment = attachmentFromParse(parsed.parse, { id, kind: parsed.kind, name: parsed.name, purpose });
-  putAttachment(caller.userId, attachment, parsed.parse);
+  // Stored before the answer, so the Start that reads it may land on any replica (lib/planner/server.ts).
+  await putAttachment(caller.userId, attachment, parsed.parse);
   // The reading itself (parse vision calls) plus the example read below.
   let costUsd = parsed.costUsd ?? 0;
   // A practice example is read once, now (lib/planner/server.ts readExampleFor; cached with the attachment).

@@ -3,6 +3,7 @@ import OpenAI from "openai";
 import { createOpenAI } from "@/lib/openaiClient";
 import { costFor } from "@/lib/modelPricing";
 import { getDocumentImages } from "@/lib/pageImageStore";
+import { getJson, putJson } from "@/lib/capture/store";
 import { writeIntakeParts } from "@/lib/intakeParts";
 import type { StudentCard } from "@/lib/studentCard";
 import { EXAMPLE_MARK, type AgentDeps, type AgentMessage, type Complete, type ReadExampleFn, type ToolSpec, type TopicPartsFn } from "./agent";
@@ -55,18 +56,22 @@ export function openAiComplete(client: OpenAI = plannerClient(), model = planner
 /* ── the attachment cache ───────────────────────────────────────────────────────────────────────────────── */
 
 /**
- * Full parses kept for 30 minutes by attachment id, so the page can build from them (GET /api/planner/attach/[id]).
- * IN MEMORY, like lib/pageImageStore.ts and for the same reason (on globalThis, so every route bundle shares one
- * map): it does not survive a restart and does not span replicas. A miss means the student uploads again; moving it
- * to blob storage is the next step if the planner runs on more than one replica.
+ * Full parses kept by attachment id, so the page can build from them (GET /api/planner/attach/[id]).
+ *
+ * IN BLOB STORAGE ON THE LIVE SITE (lib/capture/store.ts: blob in production, a disk folder in development), with this
+ * process's memory as a fast path. It was memory only, and live scales to zero when idle and runs up to five replicas:
+ * a file added in the chat was gone by Start on a fresh or another replica — "That file is no longer here" (Minahil,
+ * 2026-11-30). Kept 3 hours, as long as the kept chat (components/planner/keep.ts).
  */
-export const ATTACHMENT_TTL_MS = 30 * 60_000;
+export const ATTACHMENT_TTL_MS = 3 * 60 * 60_000;
 const MAX_ENTRIES = 200;
 type Entry = { userId: string; attachment: Attachment; parse: AttachmentParse; createdAt: number };
 const KEY = Symbol.for("aria.plannerAttachments");
 const g = globalThis as typeof globalThis & { [KEY]?: Map<string, Entry> };
 const store: Map<string, Entry> = g[KEY] ?? new Map();
 g[KEY] = store;
+/** The stored name: ids are the server's or the page's own, so only [A-Za-z0-9_-] reach the path. */
+const fileName = (id: string) => `planner/${id.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 100)}.json`;
 
 function evict(now: number) {
   for (const [id, e] of store) if (now - e.createdAt > ATTACHMENT_TTL_MS) store.delete(id);
@@ -77,15 +82,24 @@ function evict(now: number) {
   }
 }
 
-export function putAttachment(userId: string, attachment: Attachment, parse: AttachmentParse): void {
+export async function putAttachment(userId: string, attachment: Attachment, parse: AttachmentParse): Promise<void> {
   const now = Date.now();
   evict(now);
+  const entry: Entry = { userId, attachment, parse, createdAt: now };
   store.delete(attachment.id);
-  store.set(attachment.id, { userId, attachment, parse, createdAt: now });
+  store.set(attachment.id, entry);
+  await putJson(fileName(attachment.id), entry);
 }
 
-export function getAttachment(id: string, userId: string): { attachment: Attachment; parse: AttachmentParse } | null {
-  const e = store.get(id);
+export async function getAttachment(id: string, userId: string): Promise<{ attachment: Attachment; parse: AttachmentParse } | null> {
+  let e = store.get(id);
+  if (!e) {
+    const kept = await getJson<Entry>(fileName(id)).catch(() => null);
+    if (kept && typeof kept.createdAt === "number" && kept.parse) {
+      e = kept;
+      store.set(id, kept);
+    }
+  }
   if (!e || e.userId !== userId) return null;
   if (Date.now() - e.createdAt > ATTACHMENT_TTL_MS) {
     store.delete(id);
@@ -94,9 +108,12 @@ export function getAttachment(id: string, userId: string): { attachment: Attachm
   return { attachment: e.attachment, parse: e.parse };
 }
 
-function updateStoredExcerpt(id: string, userId: string, excerpt: string) {
+async function updateStoredExcerpt(id: string, userId: string, excerpt: string) {
+  const found = await getAttachment(id, userId);
   const e = store.get(id);
-  if (e && e.userId === userId) e.attachment = { ...e.attachment, excerpt };
+  if (!found || !e) return;
+  e.attachment = { ...e.attachment, excerpt };
+  await putJson(fileName(id), e).catch(() => undefined);
 }
 
 /* ── the server tools ───────────────────────────────────────────────────────────────────────────────────── */
@@ -127,10 +144,11 @@ THE QUESTIONS: each question copied as written (numbers, options and marks kept;
 /** Reads a practice example once with one luna call (its page images at low detail, plus its transcript); cached by attachment. */
 export function readExampleFor(userId: string, client?: OpenAI, model = plannerModel()): ReadExampleFn {
   return async (attachment) => {
-    const cached = getAttachment(attachment.id, userId)?.attachment.excerpt;
+    const kept = await getAttachment(attachment.id, userId);
+    const cached = kept?.attachment.excerpt;
     if (cached?.startsWith(EXAMPLE_MARK)) return { excerpt: cached, costUsd: 0 };
     const pages = (getDocumentImages(attachment.documentId)?.pages ?? []).slice(0, 4);
-    const transcript = getAttachment(attachment.id, userId)?.parse;
+    const transcript = kept?.parse;
     const words = (transcript?.ocrTranscript || transcript?.fullDocumentText || attachment.excerpt || "").slice(0, 6000);
     if (!pages.length && !words) return { excerpt: "", costUsd: 0 };
     const openai = client ?? plannerClient();
@@ -146,7 +164,7 @@ export function readExampleFor(userId: string, client?: OpenAI, model = plannerM
     } as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming);
     const out = (res.choices[0]?.message?.content ?? "").trim();
     const excerpt = (out.startsWith(EXAMPLE_MARK) ? out : out ? `${EXAMPLE_MARK} ${out}` : "").slice(0, EXCERPT_MAX);
-    if (excerpt) updateStoredExcerpt(attachment.id, userId, excerpt);
+    if (excerpt) await updateStoredExcerpt(attachment.id, userId, excerpt);
     return { excerpt, costUsd: costFor(model, res.usage) };
   };
 }
