@@ -486,7 +486,7 @@ export function PracticeExam({ topic, go, onDone, preset, onReview }: {
     );
   }
 
-  if (phase === "writing") return <Waiting line="Aria is writing your test…" note="She checks every answer twice, so this takes about a minute." slowAfterMs={60_000} />;
+  if (phase === "writing") return <Waiting line="Aria is writing your test…" />;
 
   if (phase === "results" && exam && result) {
     return <ExamResults topic={topic} questions={exam.questions} result={result} onExplain={explainMistakes} onRetry={retryMissed} onExit={onDone} />;
@@ -505,7 +505,7 @@ export function PracticeExam({ topic, go, onDone, preset, onReview }: {
     </div>
   ) : null;
   if (phase === "test") return paper;
-  if (phase === "marking") return <>{paper}<Waiting line="Aria is marking your answers…" note="Step by step, against the mark scheme." slowAfterMs={60_000} slowNote="This is taking longer than usual. Reading handwriting can take a while, so hold on a little longer." /></>;
+  if (phase === "marking") return <>{paper}<Waiting line="Aria is marking your answers…" /></>;
 
   return (
     <>

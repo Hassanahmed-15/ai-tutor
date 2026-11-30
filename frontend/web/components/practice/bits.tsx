@@ -1,7 +1,6 @@
 "use client";
 
 import type React from "react";
-import { useEffect, useState } from "react";
 import type { Difficulty } from "./types";
 import { MathText } from "@/components/MathText";
 
@@ -22,24 +21,24 @@ export function DifficultyTag({ level }: { level: Difficulty }) {
   );
 }
 
-/** "Aria is writing your test…": the planning screen's "Thinking…" line, with a note under it. */
-/** `slowAfterMs`: past it, a second line says it is taking longer than usual (owner 2026-11-28), so a long wait never looks stuck. */
-export function Waiting({ line, note, slowAfterMs, slowNote = "This is taking longer than usual. Aria is still checking the questions, so hold on a little longer." }: { line: string; note?: string; slowAfterMs?: number; slowNote?: string }) {
-  const [slow, setSlow] = useState(false);
-  useEffect(() => {
-    if (!slowAfterMs) return;
-    const t = window.setTimeout(() => setSlow(true), slowAfterMs);
-    return () => window.clearTimeout(t);
-  }, [slowAfterMs]);
+/**
+ * "Aria is writing your test…" as a LOADER (owner, 2026-11-30: "remove 'She checks every answer twice…' and 'This is
+ * taking longer than usual…', instead add a loader"): a spinning ring, the line, and a sweeping bar — the motion says
+ * it is working, so no note is needed however long it takes. The ring and the sweep are the app's own
+ * (`aria-boot-spin`, `.entry-sweep` in app/globals.css); with less motion asked for they stand still.
+ */
+export function Waiting({ line }: { line: string }) {
   return (
-    <main className="hud-canvas hud-grain flex min-h-screen items-center justify-center px-4 sm:px-6" data-practice-phase="waiting">
-      <div className="w-full max-w-2xl">
-        <div className="flex items-center gap-3 text-[var(--hud-text-dim)]" role="status" aria-live="polite">
-          <span className="aria-breathe size-2.5 rounded-full bg-[var(--hud-cyan)]" />
-          <span className="font-display text-[1.6rem] italic">{line}</span>
+    <main className="hud-canvas hud-grain theme-glow flex min-h-screen items-center justify-center px-4 sm:px-6" data-practice-phase="waiting">
+      <div className="flex flex-col items-center gap-6 text-center" role="status" aria-live="polite">
+        <div className="relative grid size-16 place-items-center" aria-hidden="true">
+          <span className="absolute inset-0 rounded-full border-[3px] border-[var(--hud-line)] border-t-[var(--hud-cyan)] motion-reduce:animate-none" style={{ animation: "aria-boot-spin 900ms linear infinite" }} />
+          <span className="aria-breathe size-3 rounded-full bg-[var(--hud-cyan)]" />
         </div>
-        {note && <p className="mt-3 pl-[1.375rem] text-[0.9rem] text-[var(--hud-text-faint)]">{note}</p>}
-        {slow && <p className="mt-2 pl-[1.375rem] text-[0.9rem] text-[var(--hud-text-dim)]" data-practice-slow="">{slowNote}</p>}
+        <span className="font-display text-[1.6rem] italic text-[var(--hud-text)]">{line}</span>
+        <div className="entry-sweep h-[3px] w-56 overflow-hidden rounded-full bg-[var(--hud-surface-2)]" aria-hidden="true">
+          <div className="h-full w-1/3 rounded-full bg-[var(--hud-cyan)]" />
+        </div>
       </div>
     </main>
   );

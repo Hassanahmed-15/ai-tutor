@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Camera, Check, Images, Loader2, Plus, RotateCcw, Send, Trash2, TriangleAlert } from "lucide-react";
+import { CropPhoto, type CropBox } from "./CropPhoto";
 
 /**
  * THE PHONE'S SIDE OF THE QR CAPTURE. The phone's own camera takes each page (a file input with `capture`, which
@@ -25,18 +26,23 @@ const PROBLEM: Record<string, string> = { blurry: "Looks blurry — retake?", da
 
 /** The photo as a ≤2200 px JPEG (measured 2026-11-25: half that still read as well); the browser applies the camera's orientation when it decodes. */
 const MAX_SIDE = 2200;
-async function shrink(file: File): Promise<Blob> {
+/** The photo (or the part of it the student kept, `box` 0–1 of each side: components/capture/CropPhoto.tsx), at most MAX_SIDE. */
+async function shrink(file: File, box: CropBox | null = null): Promise<Blob> {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
     img.decoding = "async";
     img.src = url;
     await img.decode();
-    const k = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+    const sx = box ? Math.round(box.x * img.naturalWidth) : 0;
+    const sy = box ? Math.round(box.y * img.naturalHeight) : 0;
+    const sw = box ? Math.max(1, Math.round(box.w * img.naturalWidth)) : img.naturalWidth;
+    const sh = box ? Math.max(1, Math.round(box.h * img.naturalHeight)) : img.naturalHeight;
+    const k = Math.min(1, MAX_SIDE / Math.max(sw, sh));
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(img.naturalWidth * k));
-    canvas.height = Math.max(1, Math.round(img.naturalHeight * k));
-    canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+    canvas.width = Math.max(1, Math.round(sw * k));
+    canvas.height = Math.max(1, Math.round(sh * k));
+    canvas.getContext("2d")!.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
     return await new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("could not encode the photo"))), "image/jpeg", 0.85));
   } finally {
     URL.revokeObjectURL(url);
@@ -119,29 +125,41 @@ export function PhoneCapture({ id }: { id: string }) {
     }
   };
 
+  /*
+   * EACH PHOTO IS CROPPED FIRST (owner, 2026-11-30): the camera's or the gallery's photos wait in `cropQueue`, one crop
+   * screen at a time (components/capture/CropPhoto.tsx), and only the part kept is sent.
+   */
+  const [cropQueue, setCropQueue] = useState<Array<{ file: File; n: number; url: string }>>([]);
   /** Photos from the camera (one) or the gallery (several at once): each takes the next free page, or the one retaken. */
-  const onPicked = async (files: File[]) => {
+  const onPicked = (files: File[]) => {
     if (!files.length) return;
-    const used = new Set(slots.map((s) => s.n));
+    const used = new Set([...slots.map((s) => s.n), ...cropQueue.map((q) => q.n)]);
     const free = Array.from({ length: MAX }, (_, i) => i + 1).filter((k) => !used.has(k));
     const targets = retakeRef.current ? [retakeRef.current] : free;
     retakeRef.current = null;
     const picked = files.filter((f) => f.type.startsWith("image/") || f.type === "").slice(0, targets.length);
-    await Promise.all(picked.map(async (file, i) => {
-      const n = targets[i];
-      try {
-        const photo = await shrink(file);
-        await upload(n, photo, URL.createObjectURL(photo));
-      } catch {
-        setOrder((prev) => (prev.includes(n) ? prev : [...prev, n]));
-        setSlots((prev) => [...prev.filter((s) => s.n !== n), { n, version: 0, state: "error", problem: null, error: "That photo could not be opened." }]);
-      }
-    }));
+    setCropQueue((q) => [...q, ...picked.map((file, i) => ({ file, n: targets[i], url: URL.createObjectURL(file) }))]);
+  };
+  const sendCropped = async (entry: { file: File; n: number; url: string }, box: CropBox | null) => {
+    setCropQueue((q) => q.filter((x) => x !== entry));
+    URL.revokeObjectURL(entry.url);
+    const n = entry.n;
+    try {
+      const photo = await shrink(entry.file, box);
+      await upload(n, photo, URL.createObjectURL(photo));
+    } catch {
+      setOrder((prev) => (prev.includes(n) ? prev : [...prev, n]));
+      setSlots((prev) => [...prev.filter((s) => s.n !== n), { n, version: 0, state: "error", problem: null, error: "That photo could not be opened." }]);
+    }
+  };
+  const cancelCrop = (entry: { file: File; n: number; url: string }) => {
+    setCropQueue((q) => q.filter((x) => x !== entry));
+    URL.revokeObjectURL(entry.url);
   };
   const takeFrom = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
     e.target.value = "";
-    void onPicked(files);
+    onPicked(files);
   };
 
   const remove = async (n: number) => {
@@ -184,8 +202,19 @@ export function PhoneCapture({ id }: { id: string }) {
 
   const room = ordered.length < MAX;
 
+  const cropping = cropQueue[0];
   return (
     <main className="hud-canvas theme-glow min-h-screen px-4 pb-32 pt-5">
+      {cropping && (
+        <CropPhoto
+          key={cropping.url}
+          src={cropping.url}
+          page={(order.includes(cropping.n) ? order.indexOf(cropping.n) : ordered.length + cropQueue.indexOf(cropping)) + 1}
+          remaining={cropQueue.length - 1}
+          onDone={(box) => void sendCropped(cropping, box)}
+          onCancel={() => cancelCrop(cropping)}
+        />
+      )}
       <input id={INPUT_ID} ref={inputRef} type="file" accept="image/*" capture="environment" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={takeFrom} />
       {/* No `capture`: the phone offers its gallery and files (several at once). */}
       <input id={GALLERY_ID} type="file" accept="image/*" multiple className="sr-only" tabIndex={-1} aria-hidden="true" onChange={takeFrom} />
