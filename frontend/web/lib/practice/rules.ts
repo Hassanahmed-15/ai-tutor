@@ -75,7 +75,7 @@ export function cleanSource(raw: unknown): PracticeSource | null {
   if (text.length < 40 || !title) return null;
   const exam = clean(r.exam, 160) || undefined;
   const examples = Array.isArray(r.examples) ? r.examples.map((e) => cleanText(e, 600)).filter((e) => e.length > 10).slice(0, 4) : [];
-  return { kind: r.kind === "course" ? "course" : "lecture", title, text, ...(exam ? { exam } : {}), ...(examples.length ? { examples } : {}) };
+  return { kind: r.kind === "course" ? "course" : r.kind === "document" ? "document" : "lecture", title, text, ...(exam ? { exam } : {}), ...(examples.length ? { examples } : {}) };
 }
 
 export type Slot = { n: number; difficulty: Difficulty; style: Style; subtopic: string; marks: [number, number] };

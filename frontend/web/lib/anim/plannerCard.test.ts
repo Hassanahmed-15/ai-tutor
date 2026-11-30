@@ -72,13 +72,16 @@ test("a question or a change is not an answer; a pick with no Other box takes on
   assert.equal(answersOpenItem(teacherOnly, { text: "Zara" }), true);
 });
 
-test("practice: the six steps, always; time chips are built when asked", () => {
+test("practice: the material step, then the six steps, always; time chips are built when asked", () => {
   const opts = { subtopics: ["Factorising", "Formula"], levels: ["Cambridge IGCSE"], suggestion: { count: 8, mix: { easy: 3, medium: 3, hard: 2 }, styles: ["short" as const], minutes: 40 } };
   const full = practiceCard("Quadratics", opts, { mode: "practice", topic: "Quadratics" }, "Undergraduate");
-  assert.deepEqual(full.pending.map((i) => i.kind), ["level", "topics", "count", "difficulty", "styles", "time"]);
-  assert.equal(full.pending[0].options[0].description, "From your profile");
+  assert.deepEqual(full.pending.map((i) => i.kind), ["material", "level", "topics", "count", "difficulty", "styles", "time"]);
+  assert.equal(full.pending.find((i) => i.kind === "level")!.options[0].description, "From your profile");
   const told = practiceCard("Quadratics", opts, { mode: "practice", topic: "Quadratics", count: 8, level: "IGCSE" }, "Undergraduate");
-  assert.deepEqual(told.pending.map((i) => i.kind), ["level", "topics", "count", "difficulty", "styles", "time"], "nothing skipped: as the practice screen asked");
+  assert.deepEqual(told.pending.map((i) => i.kind), ["material", "level", "topics", "count", "difficulty", "styles", "time"], "nothing skipped: as the practice screen asked");
+  // A file already attached is the material: the step is not asked.
+  const withFile = practiceCard("Quadratics", opts, { mode: "practice", topic: "Quadratics", source: { attachmentId: "p1", scope: { kind: "whole" } } }, "Undergraduate");
+  assert.equal(withFile.pending[0].kind, "level");
   let slots: PlannerSlots = { mode: "practice", topic: "Quadratics", count: 10, card: { ...full, pending: full.pending.slice(-1) } };
   const t = cardUi(slots.card!, slots)!;
   assert.match(t.ui.kind === "options" ? t.ui.options[1].label : "", /\(50 min\)/);
@@ -179,7 +182,7 @@ test("every step is still asked (owner: exactly as before); what their words sai
   const opts = { subtopics: ["A", "B"], levels: [], suggestion: { count: 8, mix: { easy: 3, medium: 3, hard: 2 }, styles: ["short" as const], minutes: null } };
   const said: PlannerSlots = { mode: "practice", topic: "T", level: "IGCSE", count: 5, difficulty: "easy", styles: ["mcq"] };
   const c = practiceCard("T", opts, said);
-  assert.deepEqual(c.pending.map((i) => i.kind), ["level", "topics", "count", "difficulty", "styles", "time"]);
+  assert.deepEqual(c.pending.map((i) => i.kind), ["material", "level", "topics", "count", "difficulty", "styles", "time"]);
   const count = c.pending.find((i) => i.kind === "count")!;
   assert.deepEqual(markSaid(count, count.options, said).filter((o) => /As you said/.test(o.description ?? "")).map((o) => o.label), ["5 questions"].filter(() => count.options.some((o) => o.value === "5")));
   const styles = c.pending.find((i) => i.kind === "styles")!;
@@ -301,4 +304,23 @@ test("BUG-02/16: malformed replies are made safe or refused, never drawn as they
   assert.deepEqual(cleanPlannerResponse({ reply: "Hi", slots: null }, "lesson", prev).slots, prev);
   const known = cleanPlannerResponse({ reply: "Hi", slots: { mode: "lesson", known: { parts: "oops" } } }, "lesson", prev).slots;
   assert.ok(!known.known || Array.isArray(known.known.parts));
+});
+
+test("practice: the material step opens the upload card, and the added pages are the test's material (owner, 2026-11-30)", async () => {
+  const opts = { subtopics: ["Factorising"], levels: ["Cambridge IGCSE"], suggestion: { count: 8, mix: { easy: 3, medium: 3, hard: 2 }, styles: ["short" as const], minutes: 40 } };
+  const card = practiceCard("Quadratics", opts, { mode: "practice", topic: "Quadratics" });
+  const slots: PlannerSlots = { mode: "practice", topic: "Quadratics", card };
+  // "Scan pages with my phone": the phone upload card, no model call.
+  const scan = await runPlannerTurn({ slots, attachments: [], history: [], message: { text: "Scan pages with my phone", choice: ["phone"] } }, { complete: noModel, cardSources: sources([]) });
+  assert.equal(scan.ui?.kind, "upload");
+  assert.deepEqual(scan.ui?.kind === "upload" && scan.ui.accept, ["phone"]);
+  // The pages arrive: they are the source, and the next card question (the level) follows — no model call.
+  const att = { id: "p1", kind: "photos" as const, name: "pages.jpg", purpose: "teach-from" as const };
+  const added = await runPlannerTurn({ slots: scan.slots, attachments: [att], history: [], message: { text: "", attachmentId: "p1" } }, { complete: noModel, cardSources: sources([]) });
+  assert.equal(added.slots.source?.attachmentId, "p1");
+  assert.equal(added.slots.card?.pending[0]?.kind, "level");
+  // "No, just the topic": straight on to the level.
+  const none = answerCard(slots, { text: "No, just the topic", choice: ["none"] });
+  assert.equal(none.upload, undefined);
+  assert.equal(none.slots.card?.pending[0]?.kind, "level");
 });

@@ -121,7 +121,22 @@ const cleanLevel = (l: string) => l.replace(/[^\p{Script=Latin}\p{N}\s&()/.,+'�
  */
 export function practiceCard(topic: string, options: PlanOptions, slots: PlannerSlots, profileLevel?: string): PlanCard {
   const pending: CardItem[] = [];
-  void slots;
+  // THE STUDENT'S OWN MATERIAL FIRST (owner, 2026-11-30: "add an option that the user can upload or scan a PDF or
+  // anything from which those questions shall be made, rather than bombarding them with random questions"). Asked
+  // only when no file is attached yet; a file attached is the test's material (agent.ts prefill).
+  if (!slots.source && !slots.exampleAttachmentId) {
+    pending.push({
+      id: "material",
+      kind: "material",
+      question: "Should the questions come from your own notes or book? Add them and every question will be written from them.",
+      noOther: true,
+      options: [
+        { label: "Upload a file", description: "A PDF, slides or a document", value: "file" },
+        { label: "Scan pages with my phone", description: "Photos of your book or notes", value: "phone" },
+        { label: "No, just the topic", description: `Questions on ${topic} in general`, value: "none" },
+      ],
+    });
+  }
   {
     const seen = new Set<string>();
     const list = [profileLevel ?? "", ...options.levels.map(cleanLevel)].filter((l) => {
@@ -224,7 +239,7 @@ export function markSaid(item: CardItem, options: PlannerOption[], slots: Planne
 
 function headerOf(item: CardItem): string {
   if (item.teaching?.header) return item.teaching.header;
-  return ({ meaning: "Which one", parts: "What you know", check: item.part ? (item.part.length > 16 ? `${item.part.slice(0, 15).trimEnd()}…` : item.part) : "Quick check", goal: "Your goal", level: "Level", topics: "Topics", count: "Questions", difficulty: "Difficulty", styles: "Kinds", time: "Time", teaching: "How to teach" } as const)[item.kind];
+  return ({ meaning: "Which one", parts: "What you know", check: item.part ? (item.part.length > 16 ? `${item.part.slice(0, 15).trimEnd()}…` : item.part) : "Quick check", goal: "Your goal", level: "Level", topics: "Topics", count: "Questions", difficulty: "Difficulty", styles: "Kinds", time: "Time", teaching: "How to teach", material: "Your material" } as const)[item.kind];
 }
 
 /* ── answering ──────────────────────────────────────────────────────────────────────────────────────────── */
@@ -237,6 +252,8 @@ export type CardAnswer = {
   rewriteParts?: string;
   /** The goal was answered: the intent is read again with it (as the card did on submit). */
   rereadIntent?: { question: string; answer: string };
+  /** The material step: they will add their pages this way — the chat shows the upload card next. */
+  upload?: Array<"file" | "phone">;
 };
 
 /** Did this message answer the open question (a chip, or words that are an answer rather than a change or a question)? */
@@ -337,6 +354,11 @@ export function answerCard(slots: PlannerSlots, message: { text: string; choice?
       }
       break;
     }
+    case "material": {
+      const way = chosen[0]?.value ?? (/\b(?:phone|scan|photo|camera)\b/i.test(text) ? "phone" : /\b(?:upload|file|pdf|document|slides?)\b/i.test(text) ? "file" : "none");
+      if (way === "file" || way === "phone") out.upload = [way];
+      break;
+    }
     case "level":
       s.level = labels[0]?.slice(0, 80) ?? s.level;
       break;
@@ -398,7 +420,7 @@ export function cardTeachingChoices(card: PlanCard | undefined): TeachingChoice[
 type Rec = Record<string, unknown>;
 const isRec = (v: unknown): v is Rec => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
-const KINDS = ["meaning", "parts", "check", "goal", "teaching", "level", "topics", "count", "difficulty", "styles", "time"] as const;
+const KINDS = ["meaning", "parts", "check", "goal", "teaching", "level", "topics", "count", "difficulty", "styles", "time", "material"] as const;
 
 function cleanOptions(v: unknown): PlannerOption[] {
   return (Array.isArray(v) ? v : []).filter(isRec).slice(0, 12).flatMap((o) => {

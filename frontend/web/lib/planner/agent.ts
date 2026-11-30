@@ -623,6 +623,13 @@ export async function runPlannerTurn(raw: PlannerTurnRequest, deps: AgentDeps, c
     return startNow("Okay, I'm starting now!");
   }
 
+  // A practice test's pages, just added (the material step, or added unasked): they are the test's material (prefill
+  // linked them), and the card's next question follows — no model call.
+  if (src && slots.mode === "practice" && slots.card?.pending.length && req.message.attachmentId && !req.message.choice?.length && !req.message.text.trim()) {
+    if (slots.card.pending[0]?.kind === "material") slots = { ...slots, card: { ...slots.card, pending: slots.card.pending.slice(1), asked: slots.card.asked + 1 } };
+    return presentCard("", slots.source ? "Got it — every question will come from your pages." : "");
+  }
+
   if (src && slots.card?.pending.length && answersOpenItem(slots.card, req.message)) {
     // TYPED words at a step whose answer is a plan value ("5 easy questions, multiple choice only" at the topics step;
     // "make them a bit hard"): the model reads everything they say (QA 2026-11-29). Every step is still asked, as the
@@ -641,6 +648,15 @@ export async function runPlannerTurn(raw: PlannerTurnRequest, deps: AgentDeps, c
     // An answer to the open card question: saved by code, no model call (the old card had none either).
     const a = answerCard(slots, req.message);
     slots = a.slots;
+    // "Upload a file" / "Scan pages with my phone" at the material step: the upload card, then the next question
+    // once the pages are in (below).
+    if (a.upload) {
+      const phone = a.upload.includes("phone");
+      return finish(
+        phone ? "Great. Scan the QR code with your phone and photograph your pages — every question will come from them." : "Great. Add your file and every question will come from it.",
+        { kind: "upload", prompt: "Your pages", accept: a.upload, purpose: "teach-from" },
+      );
+    }
     if (a.rewriteParts && slots.card) {
       // "Anatomy" alone lost "the heart" (QA 2026-11-29): the subject is named from the request and the meaning.
       const meant = a.rewriteParts;

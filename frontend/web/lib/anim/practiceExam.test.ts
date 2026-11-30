@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { answersOf, canGrade, choiceOf, gradeFor, kind, markMcq, mixFor, normalizePlan, practiceExamOn, questionProblems, scaleMix, slotsFor, studentExam, studentView, summarizeResults } from "../practice/rules";
+import { answersOf, canGrade, cleanSource, choiceOf, gradeFor, kind, markMcq, mixFor, normalizePlan, practiceExamOn, questionProblems, scaleMix, slotsFor, studentExam, studentView, summarizeResults } from "../practice/rules";
 import type { ExamPlan, StoredExam, StoredQuestion } from "../practice/types";
 
 /*
@@ -231,4 +231,12 @@ test("a wrong multiple choice is told a likely slip, never what they did", () =>
   const d = markMcq(q, "D");
   assert.match(d.firstError!.why, /^A common way to end up with D: changes the hydrogen subscript 12 to 1\. If that isn't what you did/);
   assert.match(markMcq(q, "A").firstError!.why, /end up with A: C6H12O6 is the molecular formula\./);
+});
+
+test("the student's own material is kept as a document source, so the questions are written from it (owner, 2026-11-30)", () => {
+  const text = "Ohm's law: V = I × R. A lamp of 4 ohms with 12 V across it carries 3 A. In parallel, 1/R = 1/R1 + 1/R2.";
+  const doc = cleanSource({ kind: "document", title: "My physics notes", text });
+  assert.equal(doc?.kind, "document");
+  assert.equal(doc?.title, "My physics notes");
+  assert.equal(cleanSource({ kind: "anything", title: "x", text })?.kind, "lecture", "an unknown kind is still a lecture");
 });

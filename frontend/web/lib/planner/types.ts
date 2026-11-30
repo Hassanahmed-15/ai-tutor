@@ -56,7 +56,8 @@ export type PlannerSlots = {
  * how to teach it (the topic's own questions, practice always) → the teacher. A practice test asks the practice
  * screen's steps: level → topics → count → difficulty → styles → time. Code keeps the queue; one question per turn.
  */
-export type CardItemKind = "meaning" | "parts" | "check" | "goal" | "teaching" | "level" | "topics" | "count" | "difficulty" | "styles" | "time";
+/** `material` (practice): should the questions come from the student's own pages (owner, 2026-11-30)? */
+export type CardItemKind = "meaning" | "parts" | "check" | "goal" | "teaching" | "level" | "topics" | "count" | "difficulty" | "styles" | "time" | "material";
 export type CardItem = {
   id: string;
   kind: CardItemKind;

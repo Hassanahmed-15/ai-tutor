@@ -11,7 +11,10 @@ import { FocusQuestion, type FocusOption } from "./FocusQuestion";
 import { ExamPaper, type Pages } from "./ExamPaper";
 import { ExamResults } from "./ExamResults";
 import { Waiting } from "./bits";
-import type { Answers, ExamPlan, ExamResult, PlanOptions, Style, StudentQuestion } from "./types";
+import type { Answers, ExamPlan, ExamResult, PlanOptions, PracticeSource, Style, StudentQuestion } from "./types";
+import { defaultAttach } from "@/components/planner/api";
+import { PhoneCapturePanel } from "@/components/upload/PhoneCapturePanel";
+import { SOURCE_MAX } from "@/lib/practice/source";
 
 /**
  * THE PRACTICE EXAM (docs/practice-exam.md), the front page's Practice mode when NEXT_PUBLIC_PRACTICE_EXAM=on.
@@ -127,6 +130,39 @@ export function PracticeExam({ topic, go, onDone, preset, onReview }: {
   const [error, setError] = useState<{ text: string; back: Phase } | null>(null);
   /** How many fewer questions than asked passed Aria's checks (said on the paper, never hidden). */
   const [shortBy, setShortBy] = useState(0);
+  /*
+   * THE STUDENT'S OWN MATERIAL (owner, 2026-11-30: "an option that the user can upload or scan a PDF or anything from
+   * which those questions shall be made, rather than randomly bombarding the user with random questions"). A file or
+   * phone-scanned pages, read the way the chat planner reads them (/api/planner/attach), become the plan's source:
+   * the writer is told to write every question on them alone (lib/practice/generate.ts). They replace a lecture's.
+   */
+  const [material, setMaterial] = useState<PracticeSource | null>(null);
+  const [materialBusy, setMaterialBusy] = useState<string | null>(null);
+  const [materialError, setMaterialError] = useState<string | null>(null);
+  const [materialPhone, setMaterialPhone] = useState(false);
+  const materialFileRef = useRef<HTMLInputElement>(null);
+  async function addMaterial(input: File | { documentId: string; name?: string; pageCount?: number; parse?: Record<string, unknown> }, name: string) {
+    setMaterialBusy(name);
+    setMaterialError(null);
+    try {
+      const att = await defaultAttach(input, { purpose: "teach-from" });
+      let text = "";
+      try {
+        const res = await fetch(`/api/planner/attach/${encodeURIComponent(att.id)}`);
+        const data = res.ok ? await res.json() : null;
+        text = typeof data?.fullDocumentText === "string" && data.fullDocumentText.trim() ? data.fullDocumentText : typeof data?.ocrTranscript === "string" ? data.ocrTranscript : "";
+      } catch {
+        /* the excerpt the upload returned is used instead */
+      }
+      text = (text || att.excerpt || "").trim();
+      if (text.length < 40) throw new Error("Aria couldn't find enough to write questions from in that. Try clearer photos, or another file.");
+      setMaterial({ kind: "document", title: (att.title || att.name || name).replace(/\s+/g, " ").trim().slice(0, 200), text: text.slice(0, SOURCE_MAX) });
+    } catch (e) {
+      setMaterialError(e instanceof Error ? e.message : "That could not be read. Please try again.");
+    } finally {
+      setMaterialBusy(null);
+    }
+  }
   const advanceTimer = useRef<number | null>(null);
 
   // The planning options: subtopics and likely exams for this topic, one cheap call.
@@ -231,7 +267,8 @@ export function PracticeExam({ topic, go, onDone, preset, onReview }: {
       mix: mixOf(count, answers.difficulty?.[0]),
       styles: styles.length ? styles : ["mcq", "short", "worked"],
       minutes: typedMinutes && Number.isFinite(typedMinutes) ? Math.max(5, Math.min(180, typedMinutes)) : null,
-      ...(preset?.plan.source ? { source: preset.plan.source } : {}),
+      // The student's own material, when they added some, is what the questions come from; else the sheet's lecture.
+      ...(material ? { source: material } : preset?.plan.source ? { source: preset.plan.source } : {}),
     };
   }
 
@@ -351,7 +388,8 @@ export function PracticeExam({ topic, go, onDone, preset, onReview }: {
   if (phase === "summary") {
     const p = buildPlan();
     const rows: Array<{ id: StepId | null; label: string; value: string }> = [
-      ...(p.source ? [{ id: null, label: p.source.kind === "course" ? "From your course lesson" : preset?.fromChat ? "From your file" : "From your lecture", value: p.source.title }] : []),
+      // The student's own material has its own row (below), with its buttons.
+      ...(p.source && !material ? [{ id: null, label: p.source.kind === "course" ? "From your course lesson" : p.source.kind === "document" || preset?.fromChat ? "From your file" : "From your lecture", value: p.source.title }] : []),
       { id: "level", label: "Exam and level", value: p.level },
       { id: "topics", label: "Topics", value: p.subtopics.length ? p.subtopics.join(", ") : `All of ${topic}` },
       { id: "count", label: "Questions", value: `${p.count} questions · ${answers.difficulty?.[0] ?? "Balanced"} (${p.mix.easy} easy, ${p.mix.medium} medium, ${p.mix.hard} hard)` },
@@ -370,6 +408,46 @@ export function PracticeExam({ topic, go, onDone, preset, onReview }: {
           {preset && <p className="beat-fade-in mt-3 text-[1rem] leading-relaxed text-[var(--hud-text-dim)]">{preset.fromChat ? "Your test, as we planned it. Check it, then start. Answer the long ones on paper, then scan your pages with your phone and Aria marks them." : "Exam-style questions on what you just learned: easy, medium and hard. Answer the long ones on paper, then scan your pages with your phone and Aria marks them."}</p>}
           <section className="beat-fade-in mt-8 overflow-hidden rounded-[14px] border border-[var(--hud-line)] bg-[var(--hud-surface)]" aria-label="Test plan">
             <dl className="divide-y divide-[var(--hud-line)]">
+              {/* Questions from the student's own notes, PDF or book pages: upload them or scan them with the phone. */}
+              {!(p.source?.kind === "document" && !material) && (
+                <div className="flex flex-wrap items-start gap-x-4 gap-y-2 px-4 py-3.5" data-practice-material="">
+                  <div className="min-w-0 flex-1">
+                    <dt className="font-[family-name:var(--font-hud-mono)] text-[0.6875rem] uppercase tracking-[0.1em] text-[var(--hud-text-faint)]">Your material</dt>
+                    <dd className="mt-0.5 text-[1rem] font-medium text-[var(--hud-text)]">
+                      {materialBusy ? `Reading ${materialBusy}…` : material ? material.title : "None added"}
+                    </dd>
+                    <p className="mt-0.5 text-[0.8125rem] text-[var(--hud-text-dim)]">
+                      {material ? "Every question will be written from this." : "Add your notes, a PDF or book pages, and every question will be written from them."}
+                    </p>
+                    {materialError && <p role="alert" className="mt-1 text-[0.8125rem] text-[var(--hud-danger)]">{materialError}</p>}
+                  </div>
+                  <div className="flex shrink-0 flex-wrap gap-1.5">
+                    {material ? (
+                      <button type="button" disabled={Boolean(materialBusy)} onClick={() => setMaterial(null)} className="rounded-full px-3 py-1.5 text-[0.8125rem] font-medium text-[var(--hud-cyan)] transition hover:bg-[var(--hud-surface-2)] disabled:opacity-50">
+                        Remove
+                      </button>
+                    ) : null}
+                    <button type="button" disabled={Boolean(materialBusy)} onClick={() => materialFileRef.current?.click()} className="rounded-full border border-[var(--hud-line)] px-3 py-1.5 text-[0.8125rem] font-medium text-[var(--hud-text)] transition hover:border-[var(--hud-cyan)] disabled:opacity-50">
+                      {material ? "Use another file" : "Upload a file"}
+                    </button>
+                    <button type="button" disabled={Boolean(materialBusy)} onClick={() => setMaterialPhone(true)} className="rounded-full border border-[var(--hud-line)] px-3 py-1.5 text-[0.8125rem] font-medium text-[var(--hud-text)] transition hover:border-[var(--hud-cyan)] disabled:opacity-50">
+                      Scan pages with my phone
+                    </button>
+                  </div>
+                  <input
+                    ref={materialFileRef}
+                    type="file"
+                    accept=".pdf,.pptx,.ppt,.docx,.doc,image/*"
+                    className="sr-only"
+                    aria-label="Upload your notes, a PDF or book pages"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      if (f) void addMaterial(f, f.name);
+                    }}
+                  />
+                </div>
+              )}
               {rows.map((r) => (
                 <div key={r.label} className="flex items-start gap-4 px-4 py-3.5">
                   <div className="min-w-0 flex-1">
@@ -389,11 +467,21 @@ export function PracticeExam({ topic, go, onDone, preset, onReview }: {
             <button type="button" onClick={() => { if (preset) { onDone(); return; } setStep("time"); setPhase("plan"); }} className="flex items-center gap-1 rounded-full px-3 py-2 text-[0.8125rem] font-medium text-[var(--hud-text-dim)] transition hover:bg-[var(--hud-surface-2)] hover:text-[var(--hud-text)]">
               <ChevronLeft size={15} aria-hidden /> Back
             </button>
-            <button type="button" onClick={() => void start()} className="hud-btn-primary rounded-full px-7 py-3 text-[0.95rem] font-semibold" data-start-test="">
+            <button type="button" disabled={Boolean(materialBusy)} onClick={() => void start()} className="hud-btn-primary rounded-full px-7 py-3 text-[0.95rem] font-semibold disabled:opacity-50" data-start-test="">
               Start test
             </button>
           </div>
         </div>
+        {materialPhone && (
+          <PhoneCapturePanel
+            onClose={() => setMaterialPhone(false)}
+            onDocument={(doc) => {
+              setMaterialPhone(false);
+              if (!doc.documentId) { setMaterialError("Those photos could not be kept. Please try again."); return; }
+              void addMaterial({ documentId: doc.documentId, name: doc.fileName ?? undefined, pageCount: doc.pageCount, parse: doc }, doc.fileName ?? "your pages");
+            }}
+          />
+        )}
       </main>
     );
   }

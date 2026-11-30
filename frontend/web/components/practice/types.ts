@@ -24,7 +24,8 @@ export type ExamPlan = {
  * course's own exam-style questions, for the style. Data from the browser: the server caps it and never obeys it.
  */
 export type PracticeSource = {
-  kind: "lecture" | "course";
+  /** "document": the student's own notes, PDF or photographed pages, added for the test (owner, 2026-11-30). */
+  kind: "lecture" | "course" | "document";
   title: string;
   text: string;
   exam?: string;

@@ -624,7 +624,7 @@ export function toExamPlan(slots: PlannerSlots, attachments: Attachment[], fullT
     const scope = slots.source?.scope;
     const where = scope?.kind === "question" ? `Only on this part of it: ${scope.text}\n` : scope?.kind === "pages" ? `Only on pages ${scope.pages.join(", ")} of it.\n` : "";
     source = {
-      kind: "lecture",
+      kind: "document",
       title: material.title || slots.topic || material.name,
       text: `${where}${bodyOf(material)}`.slice(0, SOURCE_TEXT_MAX),
       ...(example && bodyOf(example) ? { examples: [bodyOf(example).slice(0, 2000)] } : {}),
