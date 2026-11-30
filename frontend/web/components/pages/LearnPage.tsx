@@ -3061,6 +3061,13 @@ type BuildCost =
    */
   const chatPlanRef = useRef<PlannerResult | null>(null);
   const chatSourceChoiceRef = useRef<{ fidelity: PdfFidelity; question: string } | null>(null);
+  /**
+   * The chat already chose strict or reference, so the source-mode screen is answered for the student — it must
+   * not be SHOWN on the way (owner, 2026-11-30: after the chat, the old "Stick to the pages / Explain beyond the
+   * pages" screen appeared for a moment before planning). While this is set, that screen renders as the
+   * "getting your lesson ready" status instead.
+   */
+  const [chatChoosing, setChatChoosing] = useState(false);
   async function startFromChatPlan(planned: PlannerResult) {
     ensureSpendTag();
     const { slots, attachments } = planned;
@@ -3089,12 +3096,14 @@ type BuildCost =
       const fidelity: PdfFidelity = slots.source?.fidelity === "strict" ? "strict" : "reference";
       chatPlanRef.current = planned;
       chatSourceChoiceRef.current = { fidelity, question };
+      setChatChoosing(true);
       // Strict builds without planning (owner, 2026-11-25), but the chat's quick checks and teacher still count.
       if (fidelity === "strict") teachingChoicesRef.current = toTeachingChoices(slots);
       ingestCaptured({ ...parse, fileName: file.name, pageCount: typeof parse.pageCount === "number" ? parse.pageCount : file.pageCount });
     } catch (error) {
       chatPlanRef.current = null;
       chatSourceChoiceRef.current = null;
+      setChatChoosing(false);
       setUploadError(error instanceof Error ? error.message : "Could not read that file.");
       setUploadPhase("error");
     }
@@ -3122,6 +3131,8 @@ type BuildCost =
     if (phase !== "source-mode" || !sourceModeStart || !choice) return;
     chatSourceChoiceRef.current = null;
     chooseSourceMode(choice.fidelity, choice.question || undefined);
+    // Answered: the screen's data is cleared, so the page shows the status until planning or the build takes over.
+    setChatChoosing(false);
     // chooseSourceMode reads this render's sourceModeStart; it runs once per chat plan.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, sourceModeStart]);
@@ -4699,7 +4710,8 @@ type BuildCost =
     );
   }
 
-  if (phase === "source-mode" && sourceModeStart) {
+  // Not while the chat's own choice is being applied: the screen would flash up before planning (chatChoosing).
+  if (phase === "source-mode" && sourceModeStart && !chatChoosing) {
     const fromPhone = (sourceModeStart.fresh.sourceDocument as { source?: { adapter?: string } } | undefined)?.source?.adapter === "phone-capture";
     const phonePageCount = Math.max(1, new Set(((sourceModeStart.fresh.sourceDocument as { contentBlocks?: Array<{ pageNumber?: number }> } | undefined)?.contentBlocks ?? []).map((b) => b.pageNumber)).size);
     const askedText = fromPhone && pagesAsk.mode === "question" ? pagesAsk.text.trim() : "";
