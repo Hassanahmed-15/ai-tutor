@@ -22,6 +22,8 @@ export const names = {
   page: (id: string, n: number, v: number) => `${id}/p${n}-v${v}.jpg`,
   vision: (id: string, n: number, v: number) => `${id}/p${n}-v${v}-vision.jpg`,
   thumb: (id: string, n: number, v: number) => `${id}/p${n}-v${v}-thumb.jpg`,
+  /** The photo as taken (2026-12-03): what a crop on the phone or the computer starts from. */
+  original: (id: string, n: number, v: number) => `${id}/p${n}-v${v}-original.jpg`,
   result: (id: string, n: number, v: number) => `${id}/p${n}-v${v}-result.json`,
 };
 
@@ -92,7 +94,7 @@ export async function deleteSession(id: string, slots: SlotRecord[], options: { 
   const files = options.keepRecord ? [names.order(id)] : [names.session(id), names.order(id), names.marker(id, "connected"), names.marker(id, "sent"), names.marker(id, "cancelled")];
   for (const s of slots) {
     files.push(names.slot(id, s.n));
-    for (let v = 1; v <= s.version; v++) files.push(names.page(id, s.n, v), names.vision(id, s.n, v), names.thumb(id, s.n, v), names.result(id, s.n, v));
+    for (let v = 1; v <= s.version; v++) files.push(names.page(id, s.n, v), names.vision(id, s.n, v), names.thumb(id, s.n, v), names.original(id, s.n, v), names.result(id, s.n, v));
   }
   await removeFiles(files);
 }
@@ -106,6 +108,6 @@ export async function captureStatus(id: string, session: CaptureSession) {
     purpose: session.purpose ?? "lesson",
     expiresAt: session.expiresAt,
     order,
-    slots: slots.filter((s) => s.state !== "deleted").map((s) => ({ n: s.n, version: s.version, state: s.state, problem: s.problem ?? null, error: s.error ?? null })),
+    slots: slots.filter((s) => s.state !== "deleted").map((s) => ({ n: s.n, version: s.version, state: s.state, problem: s.problem ?? null, error: s.error ?? null, corners: s.corners ?? null, cropGiven: s.cropGiven === true, blurPx: s.blurPx ?? 0, straightened: Boolean(s.width), method: s.method ?? null })),
   };
 }

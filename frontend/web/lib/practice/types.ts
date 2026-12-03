@@ -97,13 +97,16 @@ export type ExamResult = {
 };
 
 /** One question as kept on the server: the student's view plus its checked mark scheme. */
-export type StoredQuestion = StudentQuestion & { scheme: Scheme };
+/** `task`/`calc`: the skill the paper's plan gave it and whether it is worked out (lib/practice/blueprint.ts), kept for audits; never sent to the browser (rules.ts studentView). */
+export type StoredQuestion = StudentQuestion & { scheme: Scheme; task?: string; calc?: boolean };
 
 /** The exam as kept in storage (practice/exam/<examId>.json). Only `userId` may grade it. */
 export type StoredExam = {
   id: string;
   userId: string;
   plan: ExamPlan;
+  /** How the paper's plan said this topic is practised (2026-12-03); absent on older exams or when the plan failed. */
+  practice?: "numerical" | "mixed" | "written";
   questions: StoredQuestion[];
   minutes: number | null;
   createdAt: string;

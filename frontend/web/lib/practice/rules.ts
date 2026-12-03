@@ -78,7 +78,12 @@ export function cleanSource(raw: unknown): PracticeSource | null {
   return { kind: r.kind === "course" ? "course" : r.kind === "document" ? "document" : "lecture", title, text, ...(exam ? { exam } : {}), ...(examples.length ? { examples } : {}) };
 }
 
-export type Slot = { n: number; difficulty: Difficulty; style: Style; subtopic: string; marks: [number, number] };
+/**
+ * One question to write. `task` and `calc` come from the paper's plan (lib/practice/blueprint.ts, 2026-12-03): the
+ * exact skill this question tests (no two the same), and whether it must be worked out (a number, expression or
+ * solution) rather than recalled or explained.
+ */
+export type Slot = { n: number; difficulty: Difficulty; style: Style; subtopic: string; marks: [number, number]; task?: string; calc?: boolean };
 
 /** The marks a slot may carry: a multiple choice is 1; written questions grow with difficulty. */
 export function marksRange(style: Style, difficulty: Difficulty): [number, number] {
@@ -159,7 +164,7 @@ export function questionProblems(q: StoredQuestion, slot: Slot): string[] {
   if (marks < slot.marks[0] || marks > slot.marks[1]) out.push(`it is worth ${marks} marks; a ${slot.difficulty} ${slot.style} question here is ${slot.marks[0]}–${slot.marks[1]}`);
   // A missing typical error is not a fault worth a rewrite (2026-11-28: it sent every question of a test back and
   // the test failed): a multiple choice's are written by the second examiner anyway; a written answer is marked without.
-  return [...out, ...schemeNumberIssues(q)];
+  return [...out, ...calcProblems(q, slot), ...schemeNumberIssues(q)];
 }
 
 /** What the browser may see: no key, no scheme, no working. */
@@ -278,4 +283,89 @@ export function cleanLabel(v: unknown, max: number): string {
     .replace(/[^\p{Script=Latin}\p{N}\s&()/.,+'’:\-–—·]/gu, "")
     .replace(/\(\s+/g, "(").replace(/\s+\)/g, ")").replace(/\(\)/g, "")
     .replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+
+/* ── paper quality (2026-12-03 audit of every saved test: repeats, theory in maths, stems echoing their parts) ── */
+
+/**
+ * The stem without the parts pasted into it: "(a) Simplify 5a+3 [2] (b) Find…" in the stem printed every part
+ * twice. Cut at the first "(a)" when the question has parts; a stem that was only parts becomes a plain lead-in.
+ */
+export function cleanStem(stem: string, parts: Array<{ label: string; text: string }>): string {
+  if (!parts.length) return stem.trim();
+  const first = parts[0];
+  const at = stem.search(/(^|\s)\(a\)\s/);
+  let out = at >= 0 ? stem.slice(0, at).trim() : stem.trim();
+  // A stem that is only a copy of part (a)'s words, as in "Expand and simplify (x+4)(x-2)." with the same part (a).
+  if (parts.length === 1 && norm(out) && norm(out) === norm(first.text)) out = "";
+  return out || "Answer these.";
+}
+
+const norm = (t: string) => t.toLowerCase().replace(/\\[a-z]+/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+
+/** The words and numbers of a question, for comparing two questions (LaTeX commands and punctuation dropped). */
+function tokens(q: Pick<StoredQuestion, "stem" | "parts" | "options">): Set<string> {
+  const text = [q.stem, ...q.parts.map((p) => p.text), ...Object.values(q.options ?? {})].join(" ");
+  const stop = new Set(["the", "a", "an", "of", "and", "in", "to", "is", "for", "your", "this", "that", "with", "by", "on", "it", "be", "are", "which", "what", "answer", "give", "these", "its", "as", "at"]);
+  return new Set(norm(text).split(" ").filter((w) => w.length > 1 && !stop.has(w)));
+}
+
+/**
+ * The earlier question this one nearly copies, or null: Jaccard overlap of their words and numbers. A BACKSTOP only:
+ * the paper's plan gives every question its own skill (lib/practice/blueprint.ts) and the judge checks each against
+ * it. Calibrated on every saved test (2026-12-03): copies and same-skill-twice pairs scored 0.40-0.50 ("State the
+ * language used for government" twice; completing the square twice); different questions on one topic stayed ≤ 0.35.
+ */
+export const REPEAT_OVERLAP = 0.38;
+/** Calculation questions share their symbols and command words ("solve the simultaneous equations x y"): two different
+ *  ones scored 0.4 in the 2026-12-03 reruns, so the backstop asks more of them; the judge sees their numbers. */
+export const REPEAT_OVERLAP_CALC = 0.5;
+export function repeatOf(q: StoredQuestion, earlier: StoredQuestion[], threshold = q.calc ? REPEAT_OVERLAP_CALC : REPEAT_OVERLAP): StoredQuestion | null {
+  const a = tokens(q);
+  let best: { q: StoredQuestion; score: number } | null = null;
+  for (const e of earlier) {
+    if (e.n === q.n) continue;
+    const b = tokens(e);
+    let shared = 0;
+    for (const w of a) if (b.has(w)) shared++;
+    const score = shared / Math.max(1, a.size + b.size - shared);
+    if (score >= threshold && (!best || score > best.score)) best = { q: e, score };
+  }
+  return best?.q ?? null;
+}
+
+const WORD_ANSWER = /^(state|define|describe|explain|name|give|suggest|outline|discuss|identify|list|what is meant|why)\b/i;
+/** "State the coordinates of P", "Give the value of x", "Write down the gradient": answered with numbers, not words. */
+const NUMBER_ANSWER = /\b(coordinates?|values?|number|equation|gradient|intercept|area|perimeter|length|angle|mass|volume|ratio|answer|solutions?|roots?|total|amount|sum|product)\b/i;
+
+/** Coordinates in working: "(−5, 4)", "(2,-5)". */
+const COORDS = /\(\s*[-−]?\d+(?:\.\d+)?\s*,\s*[-−]?\d+(?:\.\d+)?\s*\)/;
+
+/** A line of working that computes something: an "=" (≈, or an inequality) with a number or symbol on both sides. */
+const WORKED_LINE = /[\w)\]²³√]\s*(?:[=≈<>≤≥]|<=|>=)\s*[-−+]?\s*[\w(√$.]/;
+
+/**
+ * WHY A CALCULATION QUESTION IS NOT ONE (reasons, [] when it is): a slot the plan marked `calc` must be worked out —
+ * its model answer computes something, a multiple choice offers worked values (not statements), and at most one part
+ * of a written question asks for words. The audit's maths tests opened with "Which statement describes simultaneous
+ * equations?" and "In which order are the coordinates written?".
+ */
+export function calcProblems(q: StoredQuestion, slot: Slot): string[] {
+  if (!slot.calc) return [];
+  const out: string[] = [];
+  // Worked: a line that computes ("x = 3", "k > 8"), or coordinates found or plotted ("(−5, 4)"), with numbers in it.
+  const working = q.scheme.working.filter((l) => /\d/.test(l) && (WORKED_LINE.test(l) || COORDS.test(l)));
+  if (!working.length) out.push("this is a calculation question but its model answer works nothing out: ask the student to calculate, solve, simplify, find a value or plot, and show that working step by step in the model answer");
+  if (q.style === "mcq") {
+    const opts = OPTION_KEYS.map((k) => q.options?.[k] ?? "");
+    // A statement to recall: three or more words and no number or symbol, or a long sentence. Short labels ("Point A") are answers.
+    const words = (o: string) => o.replace(/\$[^$]*\$/g, "").trim().split(/\s+/).filter(Boolean).length;
+    const prose = opts.filter((o) => (!/\d|\$|[=<>≤≥√π]/.test(o) && words(o) >= 3) || words(o) > 7);
+    if (prose.length >= 2 || /^(which|what) (statement|description|definition)\b/i.test(q.stem.trim())) out.push("a calculation multiple choice must offer worked values (numbers, expressions or solutions), each the result of a real mistake, not statements to recall");
+  } else {
+    const words = q.parts.filter((p) => WORD_ANSWER.test(p.text.trim()) && !NUMBER_ANSWER.test(p.text)).length;
+    if (words > 1 || (q.parts.length && words === q.parts.length)) out.push(`${words} of its ${q.parts.length} parts ask for words; a calculation question has at most one short "explain" part`);
+  }
+  return out;
 }

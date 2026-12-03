@@ -2,6 +2,7 @@ import { after, NextResponse } from "next/server";
 import { captureStatus, hasMarker, phoneSession, readSlot, setMarker, writeOrder, writeSlot } from "@/lib/capture/session";
 import { readPhoto } from "@/lib/capture/read";
 import { MAX_PHOTOS, validSlot } from "@/lib/capture/rules";
+import { phoneOrOwner } from "@/lib/capture/access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,11 +21,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
 /**
  * The phone's actions: { action: "order", order: [3,1,2] } · { action: "delete", n } · { action: "use", n } (read a
- * photo held as too dark / no page anyway) · { action: "send" } (done: the computer carries on).
+ * photo held as too dark / no page anyway) · { action: "send" } (done: the computer carries on). The computer may
+ * send them too (2026-12-03: it shows the pages big, with "use anyway" and delete), signed in as the code's owner.
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const found = await phoneSession(id, tokenOf(request));
+  const found = await phoneOrOwner(request, id);
   if ("error" in found) return NextResponse.json({ error: found.error }, { status: found.status });
   const { session } = found;
   const body = (await request.json().catch(() => ({}))) as { action?: string; n?: unknown; order?: unknown };

@@ -13,7 +13,13 @@ export type PlannerMessage = PlannerTurnRequest["message"];
  * What attach() takes: a file from the 📎 button or the drop zone, or a phone capture's document — with `parse`, the
  * CapturedDocument the capture's finish answered (the session is gone after that, so its text comes from the page).
  */
-export type AttachInput = File | { documentId: string; name?: string; pageCount?: number; parse?: Record<string, unknown> };
+export type AttachInput =
+  | File
+  | { documentId: string; name?: string; pageCount?: number; parse?: Record<string, unknown> }
+  /** Photos checked on the computer (components/photos/PhotoReview.tsx): the cleaned pages, in order, one attachment. */
+  | { photos: File[]; name?: string };
+
+export const isPhotoSet = (input: AttachInput): input is { photos: File[]; name?: string } => !(input instanceof File) && "photos" in input;
 export type AttachOptions = { onProgress?: (fraction: number) => void; purpose?: Attachment["purpose"] };
 
 /** `signal` aborts a turn the page stopped waiting for (its timeout, or the student left). */

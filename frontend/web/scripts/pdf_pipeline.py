@@ -604,53 +604,360 @@ def _page_outline(image):
     return None
 
 
-def photo_page(input_path: Path, output_dir: Path) -> None:
-    """A photographed page, ready to be read like a scanned one (lib/capture/photo.ts): quality measured, the page
-    found and flattened, contrast lifted a little, and three copies written — page.jpg (<=2400 px, read and cropped),
-    vision.jpg (<=1600 px, the strict panel's page image) and thumb.jpg (<=420 px). Prints its metrics as JSON."""
+def _focus_score(image) -> float:
+    """How sharp a page's print is, whatever the page holds: the strongest second-derivative responses (|Laplacian|,
+    99.5th percentile) per unit of the page's contrast, measured on a 1000 px copy of its inner 92 % (the page's own
+    edge against the desk is not print). Calibrated 2026-12-03 on photographed pages blurred on purpose: ~95-125 sharp,
+    ~51 at a slight blur, ~28 soft but readable once sharpened, <=20 too blurry for small print. Sparse and dense
+    pages score alike (a plain variance of the Laplacian does not: a half-empty page reads as "blurry")."""
+    cv2, np, pytesseract = _load_cv()
+    height, width = image.shape[:2]
+    my, mx = int(height * 0.04), int(width * 0.04)
+    inner = image[my:height - my, mx:width - mx] if height > 50 and width > 50 else image
+    h, w = inner.shape[:2]
+    scale = 1000.0 / max(h, w)
+    if scale < 1:
+        inner = cv2.resize(inner, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(inner, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    spread = float(np.percentile(gray, 99) - np.percentile(gray, 1)) + 1.0
+    lap = np.abs(cv2.Laplacian(gray, cv2.CV_32F))
+    return round(float(np.percentile(lap, 99.5)) / spread * 100.0, 1)
+
+
+def _sharpen(image, focus: float):
+    """Sharpened to undo the blur the focus score says is there (an unsharp mask on lightness only, so colours stay):
+    the blur's width is estimated from the score (sigma_1000 ~= 30 / score, less the ~0.34 px a sharp print has) and
+    the mask is that wide and that strong. A soft threshold leaves paper grain alone, so only real edges are lifted.
+    Returns the image and the estimated blur in this image's pixels."""
+    cv2, np, pytesseract = _load_cv()
+    longest = max(image.shape[:2])
+    sigma_1000 = float(np.sqrt(max(0.0, (30.0 / max(focus, 1.0)) ** 2 - 0.34 ** 2)))
+    sigma = sigma_1000 * longest / 1000.0
+    lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
+    l_channel, a_channel, b_channel = cv2.split(lab)
+    lf = l_channel.astype(np.float32) / 255.0
+    radius = max(1.0, sigma * 1.2)
+    amount = 0.5 + min(2.0, sigma * 1.4)
+    detail = lf - cv2.GaussianBlur(lf, (0, 0), radius)
+    magnitude = np.abs(detail)
+    detail = np.sign(detail) * np.maximum(0.0, magnitude - 0.012)
+    out = np.clip((lf + amount * detail) * 255.0, 0, 255).astype(np.uint8)
+    return cv2.cvtColor(cv2.merge((out, a_channel, b_channel)), cv2.COLOR_LAB2BGR), round(sigma, 2)
+
+
+def _given_corners(text: str | None, width: int, height: int):
+    """The student's own crop (the phone's or the computer's crop editor): 8 numbers, the corners as fractions of the
+    photo (x, y each 0..1, any order). None when absent or not four sane points."""
+    cv2, np, pytesseract = _load_cv()
+    if not text:
+        return None
+    try:
+        values = [float(v) for v in text.split(",")]
+    except ValueError:
+        return None
+    if len(values) != 8 or any(not (-0.01 <= v <= 1.01) for v in values):
+        return None
+    pts = np.array(values, dtype="float32").reshape(4, 2)
+    pts[:, 0] = np.clip(pts[:, 0], 0, 1) * (width - 1)
+    pts[:, 1] = np.clip(pts[:, 1], 0, 1) * (height - 1)
+    return pts
+
+
+def _directional_focus(image):
+    """The print's sharpness in its WEAKEST and strongest direction (second derivative along 12 directions, 99.5th
+    percentile per unit of contrast, 1000 px copy of the inner 92 %). Hand shake leaves print sharp across the shake
+    and smeared along it: the plain focus score stayed 30-50 on shaken pages nobody could read; the weakest direction
+    does not (calibrated 2026-12-03 on realistic study photos, lib/capture/rules.ts photoProblem)."""
+    cv2, np, pytesseract = _load_cv()
+    height, width = image.shape[:2]
+    my, mx = int(height * 0.04), int(width * 0.04)
+    inner = image[my:height - my, mx:width - mx] if height > 50 and width > 50 else image
+    h, w = inner.shape[:2]
+    scale = 1000.0 / max(h, w)
+    if scale < 1:
+        inner = cv2.resize(inner, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+    gray = cv2.GaussianBlur(cv2.cvtColor(inner, cv2.COLOR_BGR2GRAY).astype(np.float32), (0, 0), 0.7)
+    spread = float(np.percentile(gray, 99) - np.percentile(gray, 1)) + 1.0
+    ixx = cv2.Sobel(gray, cv2.CV_32F, 2, 0, ksize=3)
+    iyy = cv2.Sobel(gray, cv2.CV_32F, 0, 2, ksize=3)
+    ixy = cv2.Sobel(gray, cv2.CV_32F, 1, 1, ksize=3)
+    values = []
+    for t in np.deg2rad(np.arange(0, 180, 15)):
+        c, sn = np.cos(t), np.sin(t)
+        d = c * c * ixx + 2 * sn * c * ixy + sn * sn * iyy
+        values.append(float(np.percentile(np.abs(d), 99.5)) / spread * 100.0)
+    return round(min(values), 1), round(max(values), 1)
+
+
+def _paper_map(small):
+    """How much each pixel looks like paper: light and colourless (a wooden desk is light but coloured)."""
+    cv2, np, pytesseract = _load_cv()
+    lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB).astype(np.float32)
+    chroma = np.hypot(lab[..., 1] - 128, lab[..., 2] - 128)
+    return lab[..., 0] - 1.5 * chroma
+
+
+def _snap_to_paper(image, corners):
+    """The AI's corners (photo pixels, TL TR BR BL), each side snapped onto the paper's real edge: along the side, the
+    strongest step from paper (inside) to not-paper (outside) within 4.5 % of the photo's diagonal, a robust line
+    through those points, and the corners where neighbouring lines meet. A side with no clear edge (the page runs off
+    the photo, a white desk) keeps the AI's line; a corner that would move further than the search band keeps the
+    AI's point. So the crop is exact even when the model's points are a little off."""
+    cv2, np, pytesseract = _load_cv()
+    height, width = image.shape[:2]
+    k = 900.0 / max(height, width)
+    small = cv2.resize(image, (max(1, int(width * k)), max(1, int(height * k))), interpolation=cv2.INTER_AREA) if k < 1 else image
+    k = min(k, 1.0)
+    sh, sw = small.shape[:2]
+    paper = cv2.GaussianBlur(_paper_map(small), (0, 0), 1.6)
+
+    def sample(xs, ys):
+        xs = np.clip(xs, 0, sw - 1.001)
+        ys = np.clip(ys, 0, sh - 1.001)
+        x0 = np.floor(xs).astype(int)
+        y0 = np.floor(ys).astype(int)
+        fx = xs - x0
+        fy = ys - y0
+        return (paper[y0, x0] * (1 - fx) * (1 - fy) + paper[y0, x0 + 1] * fx * (1 - fy) + paper[y0 + 1, x0] * (1 - fx) * fy + paper[y0 + 1, x0 + 1] * fx * fy)
+
+    pts = np.array(corners, dtype=np.float64).reshape(4, 2) * k
+    centre = pts.mean(axis=0)
+    band = 0.045 * float(np.hypot(sw, sh))
+    lines = []
+    for i in range(4):
+        a, b = pts[i], pts[(i + 1) % 4]
+        d = b - a
+        length = float(np.hypot(*d)) or 1.0
+        t = d / length
+        n = np.array([-t[1], t[0]])
+        if np.dot((a + b) / 2 - centre, n) < 0:
+            n = -n
+        on_border = all(min(p[0], p[1], sw - 1 - p[0], sh - 1 - p[1]) < 3 for p in (a, b))
+        found = []
+        if not on_border:
+            offs = np.arange(-band, band, 1.0)
+            for frac in np.linspace(0.12, 0.88, 40):
+                base = a + d * frac
+                xs = base[0] + n[0] * offs
+                ys = base[1] + n[1] * offs
+                step = sample(xs - n[0] * 3, ys - n[1] * 3) - sample(xs + n[0] * 3, ys + n[1] * 3)
+                j = int(np.argmax(step))
+                if step[j] > 12:
+                    found.append(base + n * offs[j])
+        if len(found) >= 14:
+            vx, vy, x0, y0 = cv2.fitLine(np.array(found, dtype=np.float32), cv2.DIST_HUBER, 0, 0.01, 0.01).ravel()
+            lines.append((np.array([x0, y0]), np.array([vx, vy])))
+        else:
+            lines.append((a, t))
+    out = []
+    for i in range(4):
+        p1, v1 = lines[(i - 1) % 4]
+        p2, v2 = lines[i]
+        m = np.array([v1, -v2]).T
+        if abs(np.linalg.det(m)) < 1e-6:
+            out.append(pts[i])
+            continue
+        sol = np.linalg.solve(m, p2 - p1)
+        c = p1 + v1 * sol[0]
+        out.append(c if np.hypot(*(c - pts[i])) <= band * 1.6 else pts[i])
+    out = np.clip(np.array(out), 0, [sw - 1, sh - 1]) / k
+    return out.astype("float32")
+
+
+def _paper_region(image):
+    """The page as the largest light, colourless region (a fallback when the AI gave no corners): page found on 4 of 6
+    realistic photos where the edge-only finder found none (it needs a crisp outline against a contrasting desk)."""
+    cv2, np, pytesseract = _load_cv()
+    height, width = image.shape[:2]
+    k = 800.0 / max(height, width)
+    small = cv2.resize(image, (max(1, int(width * k)), max(1, int(height * k))), interpolation=cv2.INTER_AREA)
+    paper = cv2.GaussianBlur(_paper_map(small), (0, 0), 3)
+    p8 = cv2.normalize(paper, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+    _, mask = cv2.threshold(p8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    ks = max(5, int(0.03 * max(small.shape[:2])))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (ks, ks)))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (ks // 2 | 1, ks // 2 | 1)))
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    if count <= 1:
+        return None
+    i = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    share = stats[i, cv2.CC_STAT_AREA] / float(small.shape[0] * small.shape[1])
+    if share < 0.15 or share > 0.985:
+        return None
+    contours, _ = cv2.findContours((labels == i).astype(np.uint8) * 255, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    hull = cv2.convexHull(max(contours, key=cv2.contourArea))
+    peri = cv2.arcLength(hull, True)
+    quad = None
+    for eps in np.linspace(0.01, 0.08, 15):
+        approx = cv2.approxPolyDP(hull, eps * peri, True)
+        if len(approx) == 4:
+            quad = approx.reshape(4, 2).astype("float32")
+            break
+        if len(approx) < 4:
+            break
+    if quad is None:
+        p = hull.reshape(-1, 2).astype("float32")
+        sm = p.sum(1)
+        df = p[:, 0] - p[:, 1]
+        quad = np.array([p[np.argmin(sm)], p[np.argmax(df)], p[np.argmax(sm)], p[np.argmin(df)]], dtype="float32")
+    return quad / k
+
+
+def _strong_sharpen(image, blur_px: float):
+    """Unsharp mask on lightness, as wide and as strong as the measured blur (soft threshold: paper grain untouched)."""
+    cv2, np, pytesseract = _load_cv()
+    lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
+    l_channel, a_channel, b_channel = cv2.split(lab)
+    lf = l_channel.astype(np.float32) / 255.0
+    radius = max(1.0, blur_px * 1.3)
+    amount = 0.8 + min(2.6, blur_px * 1.6)
+    detail = lf - cv2.GaussianBlur(lf, (0, 0), radius)
+    detail = np.sign(detail) * np.maximum(0.0, np.abs(detail) - 0.01)
+    out = np.clip((lf + amount * detail) * 255.0, 0, 255).astype(np.uint8)
+    return cv2.cvtColor(cv2.merge((out, a_channel, b_channel)), cv2.COLOR_LAB2BGR)
+
+
+def _scan_clean(page):
+    """The scanner look for a cropped page: its lighting flattened (each pixel divided by the paper's own brightness
+    there: a median over ~1/8 of the page, so neither ink nor the bright rims a phone's JPEG leaves round letters
+    count), paper made white and ink dark, colours kept (diagrams stay coloured). A max-based background left dark
+    smudges round dense print (2026-12-03); the median does not. Glare and shadows go with the lighting."""
+    cv2, np, pytesseract = _load_cv()
+    gray8 = cv2.cvtColor(page, cv2.COLOR_BGR2GRAY)
+    h, w = gray8.shape
+    small = cv2.resize(gray8, (max(8, w // 4), max(8, h // 4)), interpolation=cv2.INTER_AREA)
+    k = max(15, int(max(small.shape) / 8))
+    k = min(k | 1, 255)
+    med = cv2.medianBlur(cv2.medianBlur(small, k), 5)
+    bg = cv2.GaussianBlur(cv2.resize(med, (w, h), interpolation=cv2.INTER_LINEAR).astype(np.float32), (0, 0), max(4.0, max(h, w) / 120.0))
+    gray = gray8.astype(np.float32)
+    norm = np.clip(gray / np.maximum(bg, 1.0) * 255.0, 0, 300)
+    lo = float(np.percentile(norm, 1.0))
+    hi = max(float(np.percentile(norm, 55)), lo + 40.0)
+    stretched = np.clip((norm - lo) / (hi - lo) * 255.0, 0, 255)
+    gain = (stretched + 1.0) / (gray + 1.0)
+    out = np.clip(page.astype(np.float32) * gain[..., None], 0, 255)
+    # White balance on the paper: a lamp's warm cast left "white" pages beige. Each channel is scaled so the paper
+    # (the brightest 40 %) is neutral; ink and diagram colours move with it.
+    lum = out.mean(axis=2)
+    paper = lum >= np.percentile(lum, 60)
+    if paper.sum() > 100:
+        means = out[paper].mean(axis=0)
+        target = float(means.max())
+        scale = np.clip(target / np.maximum(means, 1.0), 1.0, 1.35)
+        out = np.clip(out * scale[None, None, :], 0, 255)
+    # Paper is white, not speckled: whitening multiplies the camera's colour noise too (pink and green flecks showed
+    # in a lesson's zoomed crop, 2026-12-03). Light, nearly colourless pixels lose their tint; ink keeps its colour
+    # and so do diagrams (their colours are far stronger than the noise).
+    lab = cv2.cvtColor(out.astype(np.uint8), cv2.COLOR_BGR2LAB).astype(np.float32)
+    a_off = lab[..., 1] - 128.0
+    b_off = lab[..., 2] - 128.0
+    chroma = np.hypot(a_off, b_off)
+    light = np.clip((lab[..., 0] - 150.0) / 60.0, 0.0, 1.0)
+    faint = np.clip((22.0 - chroma) / 12.0, 0.0, 1.0)
+    keep = 1.0 - light * faint
+    lab[..., 1] = 128.0 + a_off * keep
+    lab[..., 2] = 128.0 + b_off * keep
+    # And clean white: near-white paper mottle (lightness 200-238) lifted smoothly to white; ink, pencil and
+    # diagrams sit well below the knee and are untouched.
+    lightness = lab[..., 0]
+    knee = np.clip((lightness - 200.0) / 38.0, 0.0, 1.0)
+    lab[..., 0] = lightness + (255.0 - lightness) * knee * knee
+    out = cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
+    return out.astype(np.uint8)
+
+
+def _corners_from_text(text: str | None, width: int, height: int):
+    """8 fractions (x, y of TL TR BR BL) as photo pixels, or None."""
+    return _given_corners(text, width, height)
+
+
+def photo_page(input_path: Path, output_dir: Path, corners_text: str | None = None, ai_corners_text: str | None = None) -> None:
+    """A photographed page, ready to be read and shown like a scanned one (lib/capture/photo.ts). The crop: the
+    student's own (`--corners`, used as given), else the AI's (`--ai-corners`, snapped onto the paper's edge), else the
+    largest paper-like region, else the old edge finder. Then flattened, its blur measured on the page itself
+    (`focus`, and `dirMin`/`dirMax` for hand shake), sharpened to match and, when a page was cropped, cleaned like a
+    scanner (white paper, dark ink, no glare). Three copies — page.jpg (<=2400 px, read and cropped), vision.jpg
+    (<=1600 px, the page image lessons show) and thumb.jpg (<=420 px) — and its metrics as JSON, with the crop used as
+    fractions of the photo (`corners`, TL TR BR BL; null when no page was found and none was given)."""
     cv2, np, pytesseract = _load_cv()
     image = cv2.imread(str(input_path), cv2.IMREAD_COLOR)
     if image is None:
         raise RuntimeError(f"Could not read photo: {input_path}")
     height, width = image.shape[:2]
-    # Quality on a 1000 px copy, so the numbers mean the same whatever the phone's resolution.
     scale = 1000.0 / max(height, width)
     probe = cv2.resize(image, (max(1, int(width * scale)), max(1, int(height * scale)))) if scale < 1 else image
     gray = cv2.cvtColor(probe, cv2.COLOR_BGR2GRAY)
     sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
     brightness = float(gray.mean())
-    corners = _page_outline(image)
+    given = _corners_from_text(corners_text, width, height)
+    method = None
+    corners = None
+    if given is not None:
+        corners, method = given, "student"
+    else:
+        ai = _corners_from_text(ai_corners_text, width, height)
+        if ai is not None:
+            corners, method = _snap_to_paper(image, _order_corners(ai)), "ai"
+        else:
+            region = _paper_region(image)
+            if region is not None:
+                corners, method = region, "region"
+            else:
+                edges = _page_outline(image)
+                if edges is not None:
+                    corners, method = edges, "edges"
     warped = False
+    used = None
     if corners is not None:
         tl, tr, br, bl = _order_corners(corners)
+        used = [tl, tr, br, bl]
         out_w = int(max(np.linalg.norm(br - bl), np.linalg.norm(tr - tl)))
         out_h = int(max(np.linalg.norm(tr - br), np.linalg.norm(tl - bl)))
-        if out_w > 200 and out_h > 200:
+        whole = all(abs(a - b) < 2 for p, q in zip(used, [(0, 0), (width - 1, 0), (width - 1, height - 1), (0, height - 1)]) for a, b in zip(p, q))
+        minimum = 100 if method == "student" else 200
+        if not whole and out_w > minimum and out_h > minimum:
             matrix = cv2.getPerspectiveTransform(np.array([tl, tr, br, bl], dtype="float32"), np.array([[0, 0], [out_w - 1, 0], [out_w - 1, out_h - 1], [0, out_h - 1]], dtype="float32"))
             image = cv2.warpPerspective(image, matrix, (out_w, out_h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
             warped = True
-    # A little contrast on the lightness channel only: print reads better, colours stay as photographed.
-    lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
-    l_channel, a_channel, b_channel = cv2.split(lab)
-    l_channel = cv2.createCLAHE(clipLimit=1.6, tileGridSize=(8, 8)).apply(l_channel)
-    image = cv2.cvtColor(cv2.merge((l_channel, a_channel, b_channel)), cv2.COLOR_LAB2BGR)
+    focus = _focus_score(image)
+    dir_min, dir_max = _directional_focus(image)
+    longest = max(image.shape[:2])
+    blur_px = round(float(np.sqrt(max(0.0, (30.0 / max(focus, 1.0)) ** 2 - 0.34 ** 2))) * longest / 1000.0, 2)
+    if corners is not None:
+        # A page: sharpened as much as its blur needs, then cleaned like a scanner.
+        image = _scan_clean(_strong_sharpen(image, blur_px))
+    else:
+        # No page found (the student may still crop it): sharpened and a little contrast, nothing whitened.
+        image, blur_px = _sharpen(image, focus)
+        lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
+        l_channel, a_channel, b_channel = cv2.split(lab)
+        l_channel = cv2.createCLAHE(clipLimit=1.6, tileGridSize=(8, 8)).apply(l_channel)
+        image = cv2.cvtColor(cv2.merge((l_channel, a_channel, b_channel)), cv2.COLOR_LAB2BGR)
 
-    def fit(img, longest):
+    def fit(img, longest_side):
         h, w = img.shape[:2]
-        k = min(1.0, longest / max(h, w))
+        k = min(1.0, longest_side / max(h, w))
         return cv2.resize(img, (max(1, int(w * k)), max(1, int(h * k))), interpolation=cv2.INTER_AREA) if k < 1 else img
 
     page = fit(image, 2400)
     cv2.imwrite(str(output_dir / "page.jpg"), page, [cv2.IMWRITE_JPEG_QUALITY, 90])
-    cv2.imwrite(str(output_dir / "vision.jpg"), fit(page, 1600), [cv2.IMWRITE_JPEG_QUALITY, 82])
+    cv2.imwrite(str(output_dir / "vision.jpg"), fit(page, 1600), [cv2.IMWRITE_JPEG_QUALITY, 85])
     cv2.imwrite(str(output_dir / "thumb.jpg"), fit(page, 420), [cv2.IMWRITE_JPEG_QUALITY, 78])
     print(json.dumps({
         "width": int(page.shape[1]),
         "height": int(page.shape[0]),
         "sharpness": round(sharpness, 1),
         "brightness": round(brightness, 1),
+        "focus": focus,
+        "dirMin": dir_min,
+        "dirMax": dir_max,
+        "blurPx": blur_px,
         "pageFound": corners is not None,
+        "cropGiven": method == "student",
+        "method": method,
         "warped": warped,
+        "corners": [round(float(v), 4) for pt in used for v in (pt[0] / max(1, width - 1), pt[1] / max(1, height - 1))] if used is not None else None,
     }))
 
 
@@ -679,6 +986,10 @@ def main() -> None:
     photo = subparsers.add_parser("photo")
     photo.add_argument("--input", required=True, type=Path)
     photo.add_argument("--output-dir", required=True, type=Path)
+    # The student's own crop: "x1,y1,...,x4,y4" as fractions of the photo (the crop editor's corners).
+    photo.add_argument("--corners", type=str, default="")
+    # The AI's crop (lib/capture/pageCorners.ts): the same 8 fractions, snapped onto the paper's edge before use.
+    photo.add_argument("--ai-corners", type=str, default="")
     args = parser.parse_args()
     if getattr(args, "output_dir", None) is not None:
         args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -688,7 +999,7 @@ def main() -> None:
         return
 
     if args.command == "photo":
-        photo_page(args.input, args.output_dir)
+        photo_page(args.input, args.output_dir, args.corners or None, args.ai_corners or None)
         return
 
     if args.command == "render":

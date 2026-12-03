@@ -3,7 +3,7 @@
  * /api/planner/attach. ChatPlanner takes these as injectable props, so /planner-lab runs on a scripted mock instead.
  */
 import { ensureSpendTag } from "@/lib/spendTag";
-import type { AttachFn, Attachment, PlannerTurnRequest, PlannerTurnResponse, TurnFn } from "./types";
+import { isPhotoSet, type AttachFn, type Attachment, type PlannerTurnRequest, type PlannerTurnResponse, type TurnFn } from "./types";
 
 function spendHeader(): Record<string, string> {
   try {
@@ -58,7 +58,7 @@ export const defaultTurn: TurnFn = async (request: PlannerTurnRequest, opts): Pr
 
 /** A file goes up as form data (XHR, for the upload progress); a phone capture as `{ documentId }`. */
 export const defaultAttach: AttachFn = (input, options) => {
-  if (!(input instanceof File)) {
+  if (!(input instanceof File) && !isPhotoSet(input)) {
     return fetch("/api/planner/attach", {
       method: "POST",
       headers: { "content-type": "application/json", ...spendHeader() },
@@ -71,7 +71,9 @@ export const defaultAttach: AttachFn = (input, options) => {
   }
   return new Promise<Attachment>((resolve, reject) => {
     const form = new FormData();
-    form.append("file", input);
+    // Checked photos go as one set (the attach route makes them one document, a page each, in this order).
+    if (isPhotoSet(input)) for (const f of input.photos) form.append("file", f, f.name);
+    else form.append("file", input);
     if (options?.purpose) form.append("purpose", options.purpose);
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/planner/attach");

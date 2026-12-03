@@ -14,6 +14,8 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState, type Comp
 import { ArrowLeft, ArrowUp, Paperclip, RotateCcw, Smartphone } from "lucide-react";
 import { DotAvatar } from "@/components/avatar/DotAvatar";
 import { PhoneCapturePanel } from "@/components/upload/PhoneCapturePanel";
+import { PhotoReview } from "@/components/photos/PhotoReview";
+import type { PrepareFn } from "@/lib/photos/client";
 import { VoicePromptButton } from "@/components/upload/VoicePromptButton";
 import type { CapturedDocument } from "@/lib/pendingBrief";
 import { teacherOf } from "@/lib/teachers";
@@ -23,6 +25,9 @@ import { PlannerReplyError, cleanPlannerResponse, cleanPlannerSlots, cleanUi } f
 import { AriaText, AttachmentChip, OptionsPiece, PlanStrip, ReadyPiece, ThinkingDots, UploadPiece, type PendingUpload } from "./pieces";
 import { attachmentKindOf, buildTurnRequest, changePrompt, greetingFor, plannerTranscript, stripChips, type StripChip } from "./strip";
 import type { AttachFn, AttachInput, Attachment, PlannerMessage, PlannerMode, PlannerResult, PlannerSlots, PlannerTurnRequest, PlannerUi, TurnFn } from "./types";
+
+/** A photo (not a PDF or slides): it is checked — cropped, sharpened, croppable — before it is used (PhotoReview). */
+const isPhotoFile = (f: File) => /^image\//i.test(f.type) || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name);
 
 export type PhonePanelProps = { onClose: () => void; onDocument: (doc: CapturedDocument) => void; purpose?: "lesson" | "answers" };
 
@@ -39,6 +44,8 @@ export type ChatPlannerProps = {
   /** learnerBasics from the page, passed through on every turn. */
   learner?: unknown;
   /** The phone QR panel (default: the real PhoneCapturePanel; the lab passes a fake). */
+  /** Crops and sharpens a photo before it is used (default: POST /api/photos/prepare); the lab injects a mock. */
+  prepare?: PrepareFn;
   PhonePanel?: ComponentType<PhonePanelProps>;
   /** The header's title; default "Plan your lesson" / "Plan your practice". */
   title?: string;
@@ -74,7 +81,7 @@ function isAttachment(x: unknown): x is Attachment {
   return Boolean(x) && typeof x === "object" && typeof (x as Attachment).id === "string" && typeof (x as Attachment).kind === "string" && !(typeof File !== "undefined" && x instanceof File);
 }
 
-function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit, turn = defaultTurn, attach = defaultAttach, learner, PhonePanel = PhoneCapturePanel, title, saved, onSave }: ChatPlannerProps) {
+function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit, turn = defaultTurn, attach = defaultAttach, learner, PhonePanel = PhoneCapturePanel, prepare, title, saved, onSave }: ChatPlannerProps) {
   // A kept chat is checked like a reply (it may be from an older version of the page).
   const [messages, setMessages] = useState<Msg[]>(() => (Array.isArray(saved?.messages) ? saved.messages : [])
     .filter((m) => m && (m.role === "student" || m.role === "aria") && typeof m.text === "string")
@@ -97,6 +104,8 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
   const textRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const fileTarget = useRef<"composer" | "card">("composer");
+  /** Photos being checked before they are used (2026-12-03): where they go once the student says "use these". */
+  const [review, setReview] = useState<{ files: File[]; target: "composer" | "card"; purpose?: Attachment["purpose"]; opts: { text?: string; autoSend?: boolean }; first?: boolean } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const started = useRef(false);
@@ -200,7 +209,7 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
 
   const upload = useCallback(
     async (input: AttachInput, target: "composer" | "card", purpose?: Attachment["purpose"], opts: { text?: string; autoSend?: boolean } = {}) => {
-      const name = input instanceof File ? input.name : input.name ?? "Phone photos";
+      const name = input instanceof File ? input.name : input.name ?? ("photos" in input ? "Photos" : "Phone photos");
       const kind = input instanceof File ? attachmentKindOf(input.name, input.type) : "photos";
       const localId = nid("u");
       const set = target === "card" ? setCardUpload : setPending;
@@ -235,7 +244,9 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
       send({ text, attachmentId: initialAttachment.id }, text, { add: initialAttachment, file: initialAttachment });
     } else if (initialAttachment) {
       // The words typed beside the home page's file go WITH it (QA 2026-11-29: they sat unsent in the box).
-      void upload(initialAttachment as AttachInput, "card", undefined, { text });
+      const input = initialAttachment as AttachInput;
+      if (input instanceof File && isPhotoFile(input)) setReview({ files: [input], target: "card", opts: { text }, first: true });
+      else void upload(input, "card", undefined, { text });
     } else if (text) {
       send({ text }, text);
     } else {
@@ -314,9 +325,31 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
     fileTarget.current = target;
     fileRef.current?.click();
   };
-  const onFile = (f: File | undefined) => {
-    if (!f) return;
-    void upload(f, fileTarget.current, askedUpload?.purpose);
+  /** A chosen or dropped file: photos are checked first (PhotoReview), anything else goes straight up. */
+  const takeFiles = (list: File[], target: "composer" | "card", purpose?: Attachment["purpose"]) => {
+    const photos = list.filter(isPhotoFile);
+    if (photos.length && photos.length === list.length) setReview({ files: photos, target, purpose, opts: {} });
+    else if (list[0]) void upload(list[0], target, purpose);
+  };
+  const onFile = (list: File[]) => takeFiles(list, fileTarget.current, askedUpload?.purpose);
+  const reviewDone = (pages: File[]) => {
+    const r = review;
+    setReview(null);
+    if (!r || !pages.length) return;
+    void upload({ photos: pages, name: pages.length === 1 ? (r.files[0]?.name ?? "Photo") : `Photos (${pages.length} pages)` }, r.target, r.purpose, r.opts);
+  };
+  const reviewCancel = () => {
+    const r = review;
+    setReview(null);
+    // The chat opened with these photos and nothing else: it starts as if they had not been sent.
+    if (r?.first && !messages.length) {
+      const text = r.opts.text?.trim() ?? "";
+      if (text) send({ text }, text);
+      else {
+        setMessages([{ id: nid("a"), role: "aria", text: greetingFor(mode), animate: true }]);
+        setAnnounce(greetingFor(mode));
+      }
+    }
   };
   const onPhoneDoc = (doc: CapturedDocument) => {
     const target = phone ?? "composer";
@@ -385,7 +418,7 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
                   {latest && activeUi && (
                     <div className="motion-safe:animate-[plannerIn_240ms_ease-out]">
                       {activeUi.kind === "options" && <OptionsPiece key={m.id} ui={activeUi} disabled={busy} onChoose={(v, l) => choose(v, l, activeUi)} onOther={() => { setOtherHint(true); focusBox(); }} />}
-                      {activeUi.kind === "upload" && <UploadPiece ui={hasPdf ? { ...activeUi, accept: ["phone"] } : activeUi} disabled={busy || Boolean(cardUpload && !cardUpload.error)} upload={cardUpload} onPickFile={() => pickFile("card")} onDropFile={(f) => void upload(f, "card", activeUi.purpose)} onPhone={() => setPhone("card")} />}
+                      {activeUi.kind === "upload" && <UploadPiece ui={hasPdf ? { ...activeUi, accept: ["phone"] } : activeUi} disabled={busy || Boolean(cardUpload && !cardUpload.error)} upload={cardUpload} onPickFile={() => pickFile("card")} onDropFile={(f) => takeFiles([f], "card", activeUi.purpose)} onPhone={() => setPhone("card")} />}
                       {activeUi.kind === "ready" && <ReadyPiece ui={activeUi} disabled={busy} onStart={startFromCard} />}
                     </div>
                   )}
@@ -447,7 +480,9 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
         </div>
       </div>
 
-      <input ref={fileRef} type="file" accept={ACCEPT} className="hidden" aria-hidden="true" tabIndex={-1} onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
+      {/* Several at once only make sense for photos: they are checked together and become one document. */}
+      <input ref={fileRef} type="file" accept={ACCEPT} multiple className="hidden" aria-hidden="true" tabIndex={-1} onChange={(e) => { const list = Array.from(e.target.files ?? []); e.target.value = ""; onFile(list); }} />
+      {review && <PhotoReview files={review.files} onDone={reviewDone} onCancel={reviewCancel} {...(prepare ? { prepare } : {})} />}
       {phone && <PhonePanel purpose={phonePurpose} onClose={() => setPhone(null)} onDocument={onPhoneDoc} />}
       <div aria-live="polite" aria-atomic="true" className="sr-only">{announce}</div>
       <style>{`@keyframes plannerIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}`}</style>
