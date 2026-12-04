@@ -4775,8 +4775,7 @@ type BuildCost =
         onReplay={replayLecture}
         onMindMap={lectureCompleted ? openMindMap : undefined}
         onSummary={lectureCompleted ? openLectureSummary : undefined}
-        onSomethingNew={onExit}
-        onHome={() => go("landing")}
+        onHome={endLectureToHome}
       />
       {/* The student lands here the moment the lecture ends — the summary is one click away. */}
       {!clickableMindMap && !summaryOpen && !mindMapOpen && summaryButton}
@@ -5467,7 +5466,6 @@ function TestOfferScreen({
   onReplay,
   onMindMap,
   onSummary,
-  onSomethingNew,
   onHome,
 }: {
   /**
@@ -5481,7 +5479,6 @@ function TestOfferScreen({
   onReplay?: () => void;
   onMindMap?: () => void;
   onSummary?: () => void;
-  onSomethingNew?: () => void;
   onHome?: () => void;
   mode: TrackMeta;
   topic: string;
@@ -5547,6 +5544,8 @@ function TestOfferScreen({
               <ArrowRight aria-hidden="true" size={18} className="shrink-0 text-[var(--hud-text-dim)]" />
             </button>
           )}
+          {/* The standard lecture's end screen has no test card (owner, 2026-12-04: "when lec end remove test yourself"). */}
+          {!standard && (
           <button
             type="button"
             onClick={forceOral ? onOral : onWritten}
@@ -5569,6 +5568,7 @@ function TestOfferScreen({
             </span>
             <ArrowRight aria-hidden="true" size={18} className="shrink-0 text-[var(--hud-text-dim)] transition-transform group-hover:translate-x-0.5" />
           </button>
+          )}
 
           {onPracticeSheet && (
             <button type="button" onClick={onPracticeSheet} disabled={loading} data-practice-sheet="" className={`${card} hover:bg-[var(--hud-surface)]`} style={{ borderColor: "var(--hud-line)" }}>
@@ -5637,13 +5637,9 @@ function TestOfferScreen({
                 One-slide summary
               </button>
             )}
-            {onSomethingNew && (
-              <button type="button" onClick={onSomethingNew} className="text-sm text-[var(--hud-text-dim)] underline-offset-4 transition-colors hover:text-[var(--hud-text)] hover:underline">
-                Something new
-              </button>
-            )}
+            {/* One way out: Home, back to the main screen ("Something new" meant the same thing). */}
             {onHome && (
-              <button type="button" onClick={onHome} className="text-sm text-[var(--hud-text-dim)] underline-offset-4 transition-colors hover:text-[var(--hud-text)] hover:underline">
+              <button type="button" onClick={onHome} data-end-home="" className="text-sm font-semibold text-[var(--hud-text)] underline-offset-4 transition-colors hover:underline">
                 Home
               </button>
             )}
