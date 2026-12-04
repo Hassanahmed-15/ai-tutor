@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { voiceChoice } from "@/lib/voiceChoice";
+import { teacherOf } from "@/lib/teachers";
 import { asksForPrediction } from "@/lib/canvas/predict";
 import { inCheckBlock, isThinkPrompt, THINK_MS } from "@/lib/canvas/quizFlow";
 import type { SlideReview } from "@/lib/testReview";
@@ -61,7 +63,7 @@ import { MazeGame } from "@/components/adhd/games/MazeGame";
 import { buildDocumentContext, buildLessonContext, describeBoard, type PlannedPart } from "@/lib/lessonChatContext";
 import { isVideoSource } from "@/lib/youtube/videoSource";
 import type { Expression } from "@/lib/adhd/expression";
-import { ChevronLeft, Download, Highlighter, Loader2, LogOut, Pause, Pencil, Play, RotateCcw, SkipForward } from "lucide-react";
+import { Check, ChevronLeft, Download, Highlighter, Loader2, LogOut, Pause, Pencil, Play, RotateCcw, SkipForward } from "lucide-react";
 import { IconButton } from "@/components/classroom/IconButton";
 import { VoiceState, derivePhase, type VoicePhase } from "@/components/classroom/VoiceState";
 import { BoardAvatar, type AvatarLook, type BoardAvatarMode } from "@/components/avatar/BoardAvatar";
@@ -299,6 +301,68 @@ const PEN_BREATH_MS = 500;
 /** Thinking time Aria leaves after a prediction question on a board with no task card to answer it (QA 2026-11-28: at least 4–5 s). */
 const THINK_PAUSE_MS = THINK_MS;
 /** "Predict the products…", "Will it be tetrahedral or…?": a sentence that asks the student to commit. */
+
+/** The chosen teacher changes in Settings (this tab) or in another tab: either way the name follows. */
+function subscribeTeacherChoice(onChange: () => void) {
+  window.addEventListener("aria:voice-changed", onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener("aria:voice-changed", onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
+
+/**
+ * "End now?" — asked when End lesson is pressed before the last board. Keep going is the safe default
+ * (it has the focus, and Escape or a click outside picks it); End lesson does exactly what it did before.
+ */
+function EndLessonConfirm({ part, of, onKeepGoing, onEnd }: { part: number; of: number; onKeepGoing: () => void; onEnd: () => void }) {
+  const keepRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    keepRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onKeepGoing();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onKeepGoing]);
+  return (
+    <div className="fixed inset-0 z-[70] grid place-items-center bg-black/50 px-4" onClick={onKeepGoing}>
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="end-lesson-title"
+        aria-describedby="end-lesson-detail"
+        data-end-lesson-confirm=""
+        onClick={(event) => event.stopPropagation()}
+        className="w-full max-w-sm rounded-[var(--radius-lg)] border border-[var(--hud-line)] bg-[var(--hud-surface)] p-6 shadow-[var(--elev-2)]"
+      >
+        <h2 id="end-lesson-title" className="font-display text-[1.35rem] leading-tight text-[var(--hud-text)]">End now?</h2>
+        <p id="end-lesson-detail" className="mt-2 text-[0.95rem] leading-relaxed text-[var(--hud-text-dim)]">
+          You&apos;re on part {part} of {of}.
+        </p>
+        <div className="mt-6 flex flex-wrap justify-end gap-2">
+          <button
+            ref={keepRef}
+            type="button"
+            onClick={onKeepGoing}
+            className="hud-btn-primary rounded-[var(--radius)] px-5 py-2.5 text-[0.9rem]"
+          >
+            Keep going
+          </button>
+          <button
+            type="button"
+            onClick={onEnd}
+            data-end-lesson-confirmed=""
+            className="rounded-[var(--radius)] border border-[var(--hud-line)] px-5 py-2.5 text-[0.9rem] font-medium text-[var(--hud-text)] transition hover:bg-[var(--hud-surface-2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--hud-cyan)]"
+          >
+            End lesson
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function LessonPlayer({
   onExit,
@@ -671,6 +735,17 @@ export function LessonPlayer({
   );
 
   const standardTransitionsEnabled = mode === "standard" && !adhd;
+  /*
+   * WHO IS TEACHING, by name (UX audit 2026-12-04: a lesson Zara taught said "Aria is speaking"). The
+   * teacher chosen on this device (lib/voiceChoice.ts) is the voice every new lecture is narrated in.
+   * Display only, and the standard lecture only: the other tracks keep "Aria" everywhere.
+   */
+  const chosenTeacherKey = useSyncExternalStore(subscribeTeacherChoice, voiceChoice, () => null);
+  const tutorName = standardTransitionsEnabled ? teacherOf(chosenTeacherKey).name : "Aria";
+  /** "End lesson" pressed before the last board: asks first (UX audit 2026-12-04: it used to end at once). */
+  const [endConfirmOpen, setEndConfirmOpen] = useState(false);
+  // Stable, so the dialog's focus and Escape handling are set up once, not on every render of the lecture.
+  const closeEndConfirm = useCallback(() => setEndConfirmOpen(false), []);
 
   // Same reasoning as the Manim prefetch above, applied to the voice. A cold /api/tts call is 6-8s
   // for a beat-length script; the board is driven by the audio clock, so until that audio exists
@@ -1932,7 +2007,7 @@ export function LessonPlayer({
         : standardTransitionsEnabled && tutor.status === "error"
           ? "Voice disconnected"
         : tutor.speaking
-          ? standardTransitionsEnabled && !tutor.audible ? "Thinking…" : "Aria speaking…"
+          ? standardTransitionsEnabled && !tutor.audible ? "Thinking…" : `${tutorName} speaking…`
           // The mic is always open (2026-09-29: "the audio should always be open — just mute and
           // unmute"), so there is no call to end; the pill says what she is doing, Mute sits beside it.
           : tutor.muted
@@ -3617,6 +3692,32 @@ export function LessonPlayer({
     />
   );
 
+  /*
+   * "END LESSON" (UX audit 2026-12-04). In the standard lecture the old green "I understand" sat beside
+   * Pause and ended the lesson at once, at any board. It now says what it does, sits beside Leave, and
+   * before the last board asks first. Pressing it still calls the same `onUnderstood`, unchanged. The
+   * other tracks keep their "I understand" in the dock.
+   */
+  const endLessonMoved = standardTransitionsEnabled && Boolean(onUnderstood);
+  const onLastBoard = index >= displayBeatCount - 1;
+  const requestEndLesson = () => {
+    if (!onUnderstood) return;
+    if (onLastBoard) onUnderstood();
+    else setEndConfirmOpen(true);
+  };
+  const endLessonButton = endLessonMoved ? (
+    <button
+      type="button"
+      onClick={requestEndLesson}
+      data-end-lesson=""
+      title="End the lesson and see what to do next"
+      className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--hud-line)] px-2.5 text-[0.82rem] font-medium text-[var(--hud-text-dim)] transition hover:bg-[var(--hud-surface-2)] hover:text-[var(--hud-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--hud-cyan)]"
+    >
+      <Check size={15} aria-hidden="true" />
+      <span>End lesson</span>
+    </button>
+  ) : null;
+
   // `reading-room` re-points the design tokens to their dark values for this subtree only. The
   // marketing pages are paper; the lesson is a darkened theatre, because the generated boards
   // paint light strokes on a dark ground and inverting that would break every animation the
@@ -4039,7 +4140,7 @@ export function LessonPlayer({
             {voiceWaiting && (
               <div role="status" aria-live="polite" data-voice-waiting className="pointer-events-none absolute left-1/2 top-4 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--hud-cyan)]/40 bg-black/70 px-3.5 py-1.5 text-xs font-semibold text-[var(--hud-text)] backdrop-blur-sm">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--hud-cyan)]" aria-hidden />
-                Paused — waiting for Aria&apos;s voice…
+                Paused — waiting for {tutorName}&apos;s voice…
               </div>
             )}
 
@@ -4048,7 +4149,7 @@ export function LessonPlayer({
             {drawMode && (
               <DrawOverlay
                 busy={askingDrawing || engagingTutor}
-                seenLabel={drawingContext ? "Aria can see this — just ask" : undefined}
+                seenLabel={drawingContext ? `${tutorName} can see this — just ask` : undefined}
                 onClose={() => setDrawMode(false)}
                 onExplain={explainDrawing}
                 onDrawingChange={(dataUrl) => {
@@ -4242,6 +4343,14 @@ export function LessonPlayer({
             else void tutor.start();
           }}
           micAvailable={REALTIME_TUTOR_ENABLED}
+          tutorName={tutorName}
+          showButtonText={standardTransitionsEnabled}
+          /* The canvas board's own "2 / 14" map already shows the position; the dock's plain "Part 2 of 14"
+             stays for screen readers only (UX audit 2026-12-04: it was shown twice). */
+          positionShownElsewhere={
+            standardTransitionsEnabled && canvasLesson && canvasIndex >= 0 && displayBeatCount >= 2 &&
+            !(teachingEntry?.sectionInConcept && teachingEntry.sectionInConcept > 1)
+          }
           positionLabel={
             teachingEntry?.sectionInConcept && teachingEntry.sectionInConcept > 1
               ? `${teachingProgress.current?.title ?? beat.title} · board ${teachingEntry.sectionInConcept}`
@@ -4258,10 +4367,11 @@ export function LessonPlayer({
           onExplainSelection={selectionRequest ? () => void explainMarkedRegion(selectionRequest) : undefined}
           /* The source workspace has no header: leave, the ask input and status ride in this bar. */
           wide={pdfWorkspace}
-          onUnderstood={onUnderstood}
+          onUnderstood={endLessonMoved ? undefined : onUnderstood}
           onMoreExample={depthHelpRef.current[beat.id] < MAX_DEPTH_HELP_REQUESTS_PER_BOARD ? () => askDepthHelp("example") : undefined}
           onExplainWhy={depthHelpRef.current[beat.id] < MAX_DEPTH_HELP_REQUESTS_PER_BOARD ? () => askDepthHelp("why") : undefined}
           leading={pdfWorkspace ? (
+            <>
             <button
               onClick={onExit}
               aria-label="Leave the lecture"
@@ -4271,9 +4381,11 @@ export function LessonPlayer({
               <ChevronLeft size={18} />
               <span className="hidden xl:inline">Leave</span>
             </button>
+            {endLessonButton}
+            </>
           ) : undefined}
           center={chatInDock ? renderChatPanel({ inline: true }) : undefined}
-          trailing={pdfWorkspace ? <VoiceState phase={voicePhase} className="hidden shrink-0 lg:flex" /> : undefined}
+          trailing={pdfWorkspace ? <VoiceState phase={voicePhase} name={tutorName} className="hidden shrink-0 lg:flex" /> : undefined}
         />
 
         {/*
@@ -4297,6 +4409,7 @@ export function LessonPlayer({
               <ChevronLeft size={17} />
               <span className="hidden sm:inline">Leave</span>
             </button>
+            {endLessonButton}
             <div className="min-w-0">
               {/* The title alone: what is established and what comes next is the lesson's own business. */}
               <p className="truncate font-display text-[1.15rem] leading-tight text-[var(--hud-text)]">{title}</p>
@@ -4304,7 +4417,7 @@ export function LessonPlayer({
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <BoardTelemetry beats={beats} index={index} planned={displayBeatCount} />
-            <VoiceState phase={voicePhase} />
+            <VoiceState phase={voicePhase} name={tutorName} />
           </div>
         </header>}
 
@@ -4321,6 +4434,18 @@ export function LessonPlayer({
               Enable sound
             </button>
           </div>
+        )}
+
+        {endConfirmOpen && endLessonMoved && (
+          <EndLessonConfirm
+            part={index + 1}
+            of={displayBeatCount}
+            onKeepGoing={closeEndConfirm}
+            onEnd={() => {
+              setEndConfirmOpen(false);
+              onUnderstood?.();
+            }}
+          />
         )}
 
       </div>

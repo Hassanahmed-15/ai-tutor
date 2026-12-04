@@ -5,9 +5,9 @@
  * her latest bubble (answer chips, the upload card, the plan card), the plan strip and the attachment chip. Theme
  * tokens only (--surface, --border, --accent, --text…), Tailwind classes, no globals.css.
  */
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { ArrowRight, Check, ChevronDown, FileText, Image as ImageIcon, Loader2, Pencil, Play, Presentation, Smartphone, Sparkles, TriangleAlert, Upload, X } from "lucide-react";
-import { revealedText, type StripChip } from "./strip";
+import { LEVEL_PICKS, revealedText, type StripChip } from "./strip";
 import type { Attachment, PlannerUi } from "./types";
 
 export function prefersReducedMotion(): boolean {
@@ -52,9 +52,9 @@ export function AriaText({ text, animate, onDone, onProgress }: { text: string; 
   );
 }
 
-export function ThinkingDots() {
+export function ThinkingDots({ name = "Aria" }: { name?: string }) {
   return (
-    <span className="inline-flex items-center gap-1 py-2" role="status" aria-label="Aria is thinking">
+    <span className="inline-flex items-center gap-1 py-2" role="status" aria-label={`${name} is thinking`}>
       {[0, 1, 2].map((i) => (
         <span key={i} className="size-1.5 rounded-full bg-[var(--text-muted)] motion-safe:animate-bounce" style={{ animationDelay: `${i * 140}ms`, animationDuration: "1s" }} />
       ))}
@@ -66,18 +66,55 @@ export function ThinkingDots() {
 const chipBase =
   "min-w-0 max-w-full break-words [overflow-wrap:anywhere] border text-left text-[0.92rem] leading-tight transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:opacity-50";
 
+/** "None of these, it's all new to me" and its kin: a multi-pick answer that rules out every other one. */
+const NONE_OPTION = /^none\b|\bnone of (?:these|them|this)\b|\ball new\b|\bnothing yet\b|\bnew to me\b/i;
+
+/** The nearest scrolling ancestor (the chat's list), whose position a tick must not move. */
+function scrollParent(el: HTMLElement | null): HTMLElement | null {
+  for (let p = el?.parentElement ?? null; p; p = p.parentElement) {
+    const y = getComputedStyle(p).overflowY;
+    if ((y === "auto" || y === "scroll") && p.scrollHeight > p.clientHeight) return p;
+  }
+  return null;
+}
+
 export function OptionsPiece({ ui, disabled, onChoose, onOther }: { ui: Extract<PlannerUi, { kind: "options" }>; disabled: boolean; onChoose: (values: string[], labels: string[]) => void; onOther: () => void }) {
   // Picked BY POSITION (QA 2026-11-29: four chips sharing the value "Page 1" all ticked at one tap).
   const [picked, setPicked] = useState<number[]>([]);
   const rich = ui.options.some((o) => o.description);
   const valueOf = (o: (typeof ui.options)[number]) => o.value ?? o.label;
-  const toggle = (i: number) => setPicked((p) => (p.includes(i) ? p.filter((x) => x !== i) : [...p, i]));
+  // "None of these" and a real part cannot both be ticked (UX audit 2026-12-04): ticking one clears the other. Only
+  // what is ticked changes; the answer sent is built exactly as before.
+  const exclusive = (i: number) => {
+    const o = ui.options[i];
+    return Boolean(o) && (NONE_OPTION.test(o.label) || NONE_OPTION.test(valueOf(o)));
+  };
+  // The chat must not move under the student's pointer while they tick (UX audit 2026-12-04: the next tap landed on
+  // the wrong card): its scroll position is noted as the tap starts and put back after the tick is drawn.
+  const groupRef = useRef<HTMLDivElement>(null);
+  const keep = useRef<{ el: HTMLElement; top: number; at: number } | null>(null);
+  // Noted on pointer down (before the browser scrolls a focused card into view), or at the tick itself (keyboard).
+  // `at` is the event's own time stamp: a note left by a pointer down that never became a tap is not reused later.
+  const noteScroll = (at: number, fresh = false) => {
+    if (!fresh && keep.current && at - keep.current.at < 1000) return;
+    const el = scrollParent(groupRef.current);
+    keep.current = el ? { el, top: el.scrollTop, at } : null;
+  };
+  useLayoutEffect(() => {
+    const k = keep.current;
+    keep.current = null;
+    if (k && Math.abs(k.el.scrollTop - k.top) > 1) k.el.scrollTop = k.top;
+  }, [picked]);
+  const toggle = (i: number, at: number) => {
+    noteScroll(at);
+    setPicked((p) => (p.includes(i) ? p.filter((x) => x !== i) : exclusive(i) ? [i] : [...p.filter((x) => !exclusive(x)), i]));
+  };
   const send = () => {
     const opts = ui.options.filter((_, i) => picked.includes(i));
     if (opts.length) onChoose(opts.map(valueOf), opts.map((o) => o.label));
   };
   return (
-    <div role="group" aria-label={ui.question} className="mt-3">
+    <div ref={groupRef} role="group" aria-label={ui.question} className="mt-3 [overflow-anchor:none]">
       <div className={rich ? "grid gap-2 sm:grid-cols-2" : "flex flex-wrap gap-2"}>
         {ui.options.map((o, i) => {
           const v = valueOf(o);
@@ -88,7 +125,8 @@ export function OptionsPiece({ ui, disabled, onChoose, onOther }: { ui: Extract<
               type="button"
               disabled={disabled}
               aria-pressed={ui.multi ? on : undefined}
-              onClick={() => (ui.multi ? toggle(i) : onChoose([v], [o.label]))}
+              onPointerDown={ui.multi ? (e) => noteScroll(e.timeStamp, true) : undefined}
+              onClick={(e) => (ui.multi ? toggle(i, e.timeStamp) : onChoose([v], [o.label]))}
               className={`${chipBase} ${rich ? "rounded-2xl px-4 py-3" : "rounded-full px-3.5 py-2"} ${on ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]" : "border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)]"}`}
             >
               <span className="flex min-w-0 items-center gap-1.5 font-medium">
@@ -175,36 +213,91 @@ export function ReadyPiece({ ui, disabled, onStart }: { ui: Extract<PlannerUi, {
   );
 }
 
-export function PlanStrip({ chips, onChip, onStartNow, startLabel, disabled }: { chips: StripChip[]; onChip: (c: StripChip) => void; onStartNow: () => void; startLabel: string; disabled: boolean }) {
+export function PlanStrip({ chips, onChip, onPick, onStartNow, startLabel, disabled }: { chips: StripChip[]; onChip: (c: StripChip) => void; onPick?: (c: StripChip, value: string) => void; onStartNow: () => void; startLabel: string; disabled: boolean }) {
   // On a phone the full plan took 44% of the screen (QA 2026-11-30): there it folds into "Your plan (8)", opened on a tap.
   const [open, setOpen] = useState(false);
+  // The Level chip opens a short list of levels (UX audit 2026-12-04); every other chip puts "Change …:" in the box.
+  const [menu, setMenu] = useState<StripChip | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
+  // One row that scrolls sideways (UX audit 2026-12-04: two rows of chips), with a fade at the edge while more chips
+  // are hidden past it — the hint QA 2026-11-29 found missing when Teacher sat off the edge.
+  const [more, setMore] = useState(false);
+  const measure = useCallback(() => {
+    const el = rowRef.current;
+    setMore(Boolean(el) && el!.scrollWidth - el!.scrollLeft - el!.clientWidth > 2);
+  }, []);
+  useEffect(() => {
+    const raf = requestAnimationFrame(measure);
+    window.addEventListener("resize", measure);
+    return () => { cancelAnimationFrame(raf); window.removeEventListener("resize", measure); };
+  }, [chips, open, measure]);
+  useEffect(() => {
+    if (!menu) return;
+    // A tap outside closes the list; a tap on the Level chip itself is its own toggle.
+    const close = (e: PointerEvent) => {
+      const t = e.target as Element | null;
+      if (!menuRef.current?.contains(t) && !t?.closest?.("[data-level-chip]")) setMenu(null);
+    };
+    const esc = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") setMenu(null); };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", esc);
+    return () => { window.removeEventListener("pointerdown", close); window.removeEventListener("keydown", esc); };
+  }, [menu]);
+  const tap = (c: StripChip) => {
+    if (c.key === "level" && onPick) setMenu((m) => (m ? null : c));
+    else onChip(c);
+  };
   return (
-    <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1 sm:flex-nowrap">
+    <div className="relative flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1 sm:flex-nowrap sm:items-center">
+      {menu && (
+        <div ref={menuRef} role="menu" aria-label="Change level" className="absolute bottom-full left-0 z-30 mb-2 flex w-[min(15rem,100%)] flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.14)]">
+          <span className="px-2.5 pb-1 pt-1 text-[0.72rem] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">Change level</span>
+          {LEVEL_PICKS.map((l) => {
+            const current = menu.value.toLowerCase().includes(l.toLowerCase());
+            return (
+              <button key={l} type="button" role="menuitem" disabled={disabled} onClick={() => { setMenu(null); onPick?.(menu, l); }} className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[0.88rem] text-[var(--text)] hover:bg-[var(--surface-2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] disabled:opacity-40">
+                {l} {current && <Check size={14} className="text-[var(--accent)]" aria-label="Current level" />}
+              </button>
+            );
+          })}
+          <button type="button" role="menuitem" onClick={() => { setMenu(null); onChip(menu); }} className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-left text-[0.88rem] text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
+            <Pencil size={13} aria-hidden="true" /> Something else…
+          </button>
+        </div>
+      )}
       {chips.length > 0 && (
         <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-controls="plan-strip-chips" className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[0.78rem] font-medium text-[var(--text)] hover:border-[var(--accent)] sm:hidden">
           Your plan ({chips.length}) <ChevronDown size={13} className={`transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
         </button>
       )}
-      {/* Chips WRAP (QA 2026-11-29: a sideways scroll hid Teacher and the rest off the edge with no hint); opened on a phone they take the full width under the row. */}
-      <div id="plan-strip-chips" className={`${chips.length && !open ? "hidden sm:flex" : "flex"} order-last w-full min-w-0 flex-wrap gap-1.5 py-1 sm:order-none sm:w-auto sm:flex-1 ${open ? "max-h-[30vh] overflow-y-auto sm:max-h-none sm:overflow-visible" : ""}`} role="list" aria-label="Your plan so far">
-        {chips.length ? (
-          chips.map((c) => (
-            <button
-              key={c.key}
-              role="listitem"
-              type="button"
-              onClick={() => onChip(c)}
-              title={`Change ${c.thing}: ${c.value}`}
-              aria-label={`${c.label}: ${c.value}. Change ${c.thing}`}
-              className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[0.78rem] text-[var(--text)] hover:border-[var(--accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-            >
-              <span className="shrink-0 text-[var(--text-muted)]">{c.label}</span>
-              <span className="min-w-0 truncate font-medium">{c.value}</span>
-            </button>
-          ))
-        ) : (
-          <span className="px-1 text-[0.78rem] text-[var(--text-faint)]">Your plan builds here as we talk</span>
-        )}
+      {/* Opened on a phone the chips wrap at full width under the row; on wider screens they are one sideways-scrolling row. */}
+      <div className={`${chips.length && !open ? "hidden sm:block" : "block"} relative order-last w-full min-w-0 sm:order-none sm:w-auto sm:flex-1`}>
+        <div ref={rowRef} onScroll={measure} id="plan-strip-chips" className={`flex min-w-0 flex-wrap gap-1.5 py-1 [scrollbar-width:thin] sm:flex-nowrap sm:overflow-x-auto sm:overflow-y-hidden ${open ? "max-h-[30vh] overflow-y-auto sm:max-h-none" : ""}`} role="list" aria-label="Your plan so far">
+          {chips.length ? (
+            chips.map((c) => (
+              <button
+                key={c.key}
+                role="listitem"
+                type="button"
+                onClick={() => tap(c)}
+                title={c.key === "level" && onPick ? `Change level: ${c.value}` : `Change ${c.thing}: ${c.value}`}
+                aria-label={`${c.label}: ${c.value}. Change ${c.thing}`}
+                data-level-chip={c.key === "level" && onPick ? "" : undefined}
+                aria-haspopup={c.key === "level" && onPick ? "menu" : undefined}
+                aria-expanded={c.key === "level" && onPick ? menu?.key === c.key : undefined}
+                className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[0.78rem] text-[var(--text)] hover:border-[var(--accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] sm:max-w-[18rem] sm:shrink-0"
+              >
+                {!c.bare && <span className="shrink-0 text-[var(--text-muted)]">{c.label}</span>}
+                <span className="min-w-0 truncate font-medium">{c.value}</span>
+                {c.key === "level" && onPick && <ChevronDown size={12} className="shrink-0 text-[var(--text-muted)]" aria-hidden="true" />}
+              </button>
+            ))
+          ) : (
+            <span className="px-1 text-[0.78rem] text-[var(--text-faint)]">Your plan builds here as we talk</span>
+          )}
+        </div>
+        {more && <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 hidden w-10 bg-gradient-to-l from-[var(--page)] to-transparent sm:block" />}
       </div>
       <span className="flex-1 sm:hidden" aria-hidden="true" />
       <button type="button" disabled={disabled} onClick={onStartNow} className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--accent)] px-3 py-1.5 text-[0.8rem] font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-soft)] disabled:opacity-40">

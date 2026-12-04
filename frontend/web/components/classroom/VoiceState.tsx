@@ -79,8 +79,13 @@ export function derivePhase(input: {
   return "ready";
 }
 
-export function VoiceState({ phase, className = "" }: { phase: VoicePhase; className?: string }) {
-  const s = STATES[phase];
+/**
+ * `name` is the teacher the student chose (lib/teachers.ts): "Zara is speaking" in a lesson Zara teaches.
+ * Omitted, every label reads as before (Aria).
+ */
+export function VoiceState({ phase, className = "", name }: { phase: VoicePhase; className?: string; name?: string }) {
+  const base = STATES[phase];
+  const s = name && name !== "Aria" ? { ...base, label: base.label.replace(/\bAria\b/g, name), hint: base.hint.replace(/\bAria\b/g, name) } : base;
   const Icon = s.icon;
   const spins = phase === "connecting" || phase === "thinking" || phase === "drawing";
 

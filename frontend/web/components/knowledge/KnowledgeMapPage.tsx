@@ -43,6 +43,19 @@ function subjectName(subject: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/**
+ * One name per subject for display: "Maths", "Math" and "Mathematics" are the same subject on the map.
+ * Only the copy held on this page is normalised; nothing stored is rewritten.
+ */
+const SUBJECT_ALIASES: Record<string, string> = { math: "maths", mathematics: "maths" };
+function displaySubject(subject: string): string {
+  const key = subject.replace(/[-_]+/g, " ").trim().toLowerCase();
+  return SUBJECT_ALIASES[key] ?? subject;
+}
+
+/** How many due concepts the side panel lists before "See all". */
+const DUE_PREVIEW = 5;
+
 function hueFor(subject: string, subjects: string[]): string {
   return HUES[Math.max(0, subjects.indexOf(subject)) % HUES.length];
 }
@@ -53,6 +66,7 @@ export function KnowledgeMapPage({ go }: { go: (p: PageName) => void }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [peek, setPeek] = useState<PeekTarget | null>(null);
   const [nonce, setNonce] = useState(0);
+  const [showAllDue, setShowAllDue] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -60,7 +74,8 @@ export function KnowledgeMapPage({ go }: { go: (p: PageName) => void }) {
       .then(async (res) => {
         const body = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(body.error || "Could not load your map.");
-        if (alive) setData(body);
+        // Subjects merged for display only (see displaySubject); the response is otherwise kept as sent.
+        if (alive) setData(Array.isArray(body?.nodes) ? { ...body, nodes: body.nodes.map((n: MapNode) => ({ ...n, subject: displaySubject(n.subject) })) } : body);
       })
       .catch((e: Error) => {
         if (alive) setError(e.message);
@@ -175,19 +190,25 @@ export function KnowledgeMapPage({ go }: { go: (p: PageName) => void }) {
           </button>
           <div>
             <h1 className="text-lg font-semibold tracking-tight">Your knowledge map</h1>
-            <p className="text-xs text-[var(--hud-text-dim)]">
-              {learned.length} concepts · {solid} solid · {due.length} due for review
+            {/* Counts only once the map has loaded: zeros while loading read as "you know nothing". */}
+            <p className="text-xs text-[var(--hud-text-dim)]" aria-live="polite">
+              {data
+                ? `${learned.length} concept${learned.length === 1 ? "" : "s"} · ${solid} solid · ${due.length} due for review`
+                : error
+                  ? null
+                  : <span className="inline-block h-3 w-44 animate-pulse rounded bg-[var(--hud-surface-2)] align-middle"><span className="sr-only">Loading your map…</span></span>}
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        {/* A colour key for the subjects on the map — not buttons. */}
+        <ul aria-label="Subject colours" className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {subjects.map((s) => (
-            <span key={s} className="flex items-center gap-1.5 rounded-full border border-[var(--hud-line)] bg-[var(--hud-surface)] px-2.5 py-1 text-[11px] capitalize text-[var(--hud-text-dim)]">
-              <span className="h-2 w-2 rounded-full" style={{ background: hueFor(s, subjects) }} />
+            <li key={s} className="flex items-center gap-1.5 text-[11px] capitalize text-[var(--hud-text-dim)]">
+              <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ background: hueFor(s, subjects) }} />
               {subjectName(s)}
-            </span>
+            </li>
           ))}
-        </div>
+        </ul>
       </header>
 
       <div className="relative z-10 flex min-h-0 flex-1">
@@ -333,18 +354,29 @@ export function KnowledgeMapPage({ go }: { go: (p: PageName) => void }) {
               />
             ) : (
               <div>
-                <h2 className="flex items-center gap-2 text-sm font-semibold"><Clock size={14} className="text-[var(--hud-cyan)]" /> Due for review</h2>
+                <h2 className="flex items-center gap-2 text-sm font-semibold">
+                  <Clock aria-hidden="true" size={14} className="text-[var(--hud-cyan)]" /> Due for review
+                  {due.length > 0 && <span className="text-xs font-normal text-[var(--hud-text-dim)]">({due.length})</span>}
+                </h2>
                 {due.length === 0 ? (
                   <p className="mt-2 text-xs text-[var(--hud-text-dim)]">Nothing due — everything you have learned is still fresh. Tap any star to see it.</p>
                 ) : (
+                  <>
+                  {due.length > DUE_PREVIEW && <p className="mt-1 text-[11px] text-[var(--hud-text-dim)]">{showAllDue ? "All due concepts, most overdue first." : "The most overdue first."}</p>}
                   <ul className="mt-2 space-y-1.5">
-                    {due.slice(0, 8).map((n) => (
+                    {(showAllDue ? due : due.slice(0, DUE_PREVIEW)).map((n) => (
                       <li key={n.key} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--hud-line)] bg-[var(--hud-surface)] px-2.5 py-2">
                         <button type="button" onClick={() => setSelected(n.key)} className="min-w-0 truncate text-left text-sm text-[var(--hud-text)] hover:text-[var(--hud-text)]">{n.label}</button>
                         <button type="button" onClick={() => review(n)} className="shrink-0 rounded-full bg-[var(--hud-cyan)] px-2.5 py-1 text-[11px] font-bold text-[var(--accent-on)] hover:bg-[var(--accent-hover)]">Review</button>
                       </li>
                     ))}
                   </ul>
+                  {due.length > DUE_PREVIEW && (
+                    <button type="button" onClick={() => setShowAllDue((v) => !v)} aria-expanded={showAllDue} className="mt-2 text-xs font-semibold text-[var(--hud-cyan)] hover:underline">
+                      {showAllDue ? "Show fewer" : `See all ${due.length}`}
+                    </button>
+                  )}
+                  </>
                 )}
                 <p className="mt-4 text-xs leading-relaxed text-[var(--hud-text-dim)]">Reviews come back further apart each time you remember — the spacing that makes learning stick.</p>
               </div>

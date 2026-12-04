@@ -242,12 +242,12 @@ export type IntakeCardQuestion = { id: string; header: string; question: string;
 export function intakeCard(parts: IntakePart[], known: string[]): IntakeCardQuestion[] {
   const marks = markOf(known);
   return [
-    { id: "parts", header: "What you know", question: INTAKE_QUESTION, multi: true, options: [...parts.map((p) => ({ label: p.label, ...(p.about ? { description: p.about } : {}) })), { label: ALL_NEW, description: "Aria builds every part from the very beginning" }] },
+    { id: "parts", header: "What you know", question: INTAKE_QUESTION, multi: true, options: [...parts.map((p) => ({ label: p.label, ...(p.about ? { description: p.about } : {}) })), { label: ALL_NEW, description: "Your tutor builds every part from the very beginning" }] },
     ...checksToAsk(parts, marks).map((p) => ({
       id: `check-${p.id}`,
       header: p.label.length > 16 ? `${p.label.slice(0, 15).trimEnd()}…` : p.label,
       question: p.check!.question,
-      options: [...p.check!.options.map((label) => ({ label })), { label: NOT_SURE, description: "No problem: Aria teaches it properly" }],
+      options: [...p.check!.options.map((label) => ({ label })), { label: NOT_SURE, description: "No problem: your tutor teaches it properly" }],
     })),
   ];
 }
@@ -275,7 +275,7 @@ export function cardQuestions(state: { parts: IntakePart[]; known: string[]; mea
   // they are written a loading tab holds their place, so the card is not finished before they arrive.
   // The teacher question (lib/teachers.ts) is a pick of the teachers there are: no "Other" box.
   for (const q of state.teaching ?? []) out.push({ id: `${TEACH_TAB_PREFIX}${q.id}`, header: q.header, question: q.question, ...(q.multi ? { multi: true } : {}), ...(q.id === "teacher" ? { noOther: true } : {}), options: q.options.map((o) => ({ label: o.label, ...(o.description ? { description: o.description } : {}) })) });
-  if (!state.teaching?.length && state.loadingTeaching) out.push({ id: `${TEACH_TAB_PREFIX}loading`, header: "How to teach", question: "How should Aria teach this?", options: [], loading: true });
+  if (!state.teaching?.length && state.loadingTeaching) out.push({ id: `${TEACH_TAB_PREFIX}loading`, header: "How to teach", question: "How would you like it taught?", options: [], loading: true });
   return out;
 }
 

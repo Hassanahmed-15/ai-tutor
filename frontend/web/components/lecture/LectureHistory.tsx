@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertCircle, FileText, Layers, MessageSquare, Presentation as PresentationIcon, Loader2, Video } from "lucide-react";
+import { AlertCircle, FileText, Layers, MessageSquare, Presentation as PresentationIcon, Loader2, Search, Video } from "lucide-react";
 import type { Beat } from "@/lib/lessonContent";
 import type { LectureMode } from "@/lib/db/cosmos";
 
@@ -45,6 +45,34 @@ export const SOURCE_ICONS: Record<HistoryItem["sourceType"], typeof FileText> = 
   "task-folder": Layers,
   youtube: Video,
 };
+
+/** What each row icon means, said on hover (display only). */
+const SOURCE_HINTS: Record<HistoryItem["sourceType"], string> = {
+  prompt: "Lesson from a typed topic",
+  pdf: "Lecture from a PDF",
+  pptx: "Lecture from slides",
+  suprnotes: "Lecture from notes",
+  "task-folder": "Lecture from a folder",
+  youtube: "Lecture from a video",
+};
+
+/** A title written entirely in capitals ("SPREAD OF ISLAM") shown in title case; others untouched. Display only. */
+export function displayTitle(title: string): string {
+  if (!/[A-Z]/.test(title) || title !== title.toUpperCase()) return title;
+  const small = new Set(["a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to", "vs"]);
+  // Acronyms stay as they are ("DNA", "IGCSE"), and so do words with no vowel ("HCF", "LCM").
+  const acronyms = new Set(["DNA", "RNA", "ATP", "ADP", "AI", "UK", "USA", "UN", "EU", "GDP", "CPU", "GPU", "RAM", "OS", "SQL", "HTML", "CSS", "API", "IGCSE", "GCSE", "AQA", "ALU", "TCP", "IP", "HTTP", "UAE", "NATO", "WWI", "WWII", "BCE", "CE", "AD", "BC", "PH"]);
+  return title
+    .split(/(\s+)/)
+    .map((raw, i) => {
+      const core = raw.replace(/[^A-Za-z]/g, "");
+      if (/^\d+(ST|ND|RD|TH)\W*$/.test(raw)) return raw.toLowerCase();
+      if (core &&(acronyms.has(core) || !/[AEIOUY]/.test(core))) return raw;
+      const word = raw.toLowerCase();
+      return i > 0 && small.has(word) ? word : word.replace(/^(\W*)(\w)/, (_m, pre: string, ch: string) => pre + ch.toUpperCase());
+    })
+    .join("");
+}
 
 /** "Today", "Yesterday", "This week", else the month — the shelves of the library. */
 export function shelfFor(iso: string, now = new Date()): string {
@@ -110,6 +138,7 @@ export function LectureHistory({
   const { items, total, loading, error: loadError } = useLectureHistory(refreshKey);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
 
   async function openLecture(item: HistoryItem) {
     setOpeningId(item.id);
@@ -131,8 +160,11 @@ export function LectureHistory({
     );
   }
   const shown = error ?? loadError;
+  // The search box only narrows the list already loaded, by title.
+  const needle = query.trim().toLowerCase();
+  const visible = needle ? items.filter((item) => item.topic.toLowerCase().includes(needle)) : items;
   const shelves: Array<{ name: string; items: HistoryItem[] }> = [];
-  for (const item of items) {
+  for (const item of visible) {
     const name = shelfFor(item.createdAt);
     const shelf = shelves[shelves.length - 1];
     if (shelf && shelf.name === name) shelf.items.push(item);
@@ -149,6 +181,22 @@ export function LectureHistory({
       {!shown && items.length === 0 && (
         <p className="px-3 py-2 text-[0.8125rem] text-[var(--hud-text-dim)]">Your lectures will appear here.</p>
       )}
+      {items.length > 5 && (
+        <label className="mx-2 mb-1 flex items-center gap-2 rounded-[var(--radius)] border border-[var(--hud-line)] px-2.5 py-1.5 text-[var(--hud-text-faint)] focus-within:border-[var(--hud-text-dim)]">
+          <Search aria-hidden="true" size={14} className="shrink-0" />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search your lectures"
+            aria-label="Search your lectures by title"
+            className="min-w-0 flex-1 bg-transparent text-[0.8125rem] text-[var(--hud-text)] outline-none placeholder:text-[var(--hud-text-faint)]"
+          />
+        </label>
+      )}
+      {needle && visible.length === 0 && (
+        <p className="px-3 py-2 text-[0.8125rem] text-[var(--hud-text-dim)]">No lecture titles match &ldquo;{query.trim()}&rdquo;.</p>
+      )}
       {shelves.map((shelf) => (
         <div key={shelf.name} className="pb-2">
           <p className="hud-label px-3 pb-1 pt-2 text-[0.6875rem] text-[var(--hud-text-faint)]">{shelf.name}</p>
@@ -163,14 +211,19 @@ export function LectureHistory({
                     type="button"
                     onClick={() => void openLecture(item)}
                     disabled={failed || openingId !== null}
-                    title={`${SOURCE_LABELS[item.sourceType]} · ${item.beatCount} parts`}
-                    className="group flex w-full items-center gap-2.5 rounded-[var(--radius)] px-2.5 py-2 text-left transition-colors hover:bg-[var(--sidebar-hover)] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent"
+                    title={`${item.topic}\n${SOURCE_LABELS[item.sourceType]} · ${item.beatCount} board${item.beatCount === 1 ? "" : "s"}${failed ? " · could not be made" : ""}`}
+                    className="group flex w-full items-start gap-2.5 rounded-[var(--radius)] px-2.5 py-2 text-left transition-colors hover:bg-[var(--sidebar-hover)] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent"
                   >
-                    <span aria-hidden="true" className="shrink-0 text-[var(--hud-text-faint)] group-hover:text-[var(--hud-text-dim)]">
-                      {opening ? <Loader2 size={15} className="animate-spin" /> : failed ? <AlertCircle size={15} className="text-[var(--hud-danger)]" /> : <Icon size={15} strokeWidth={1.8} />}
+                    <span
+                      title={opening ? "Opening…" : failed ? "This lecture could not be made" : SOURCE_HINTS[item.sourceType]}
+                      className="mt-0.5 shrink-0 text-[var(--hud-text-faint)] group-hover:text-[var(--hud-text-dim)]"
+                    >
+                      {opening ? <Loader2 aria-hidden="true" size={15} className="animate-spin" /> : failed ? <AlertCircle aria-hidden="true" size={15} className="text-[var(--hud-danger)]" /> : <Icon aria-hidden="true" size={15} strokeWidth={1.8} />}
                     </span>
-                    <span className="min-w-0 flex-1 truncate text-[0.875rem] text-[var(--hud-text)]">{item.topic}</span>
-                    <span className="shrink-0 font-[family-name:var(--font-hud-mono)] text-[0.6875rem] tabular-nums text-[var(--hud-text-faint)]">{item.beatCount}</span>
+                    <span className="line-clamp-2 min-w-0 flex-1 break-words text-[0.875rem] leading-snug text-[var(--hud-text)]">{displayTitle(item.topic)}</span>
+                    <span className="mt-0.5 shrink-0 whitespace-nowrap text-[0.6875rem] tabular-nums text-[var(--hud-text-faint)]">
+                      {item.beatCount} board{item.beatCount === 1 ? "" : "s"}
+                    </span>
                   </button>
                 </li>
               );

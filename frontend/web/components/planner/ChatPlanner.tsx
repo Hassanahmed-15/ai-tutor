@@ -162,7 +162,7 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
         const timeout = new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
             ctl.abort();
-            reject(new PlannerCallError("Aria is taking too long to answer. Please try again."));
+            reject(new PlannerCallError(`${teacherOf(mode === "practice" ? "aria" : live.current.slots.teacher ?? voiceChoice()).name} is taking too long to answer. Please try again.`));
           }, TURN_TIMEOUT_MS);
         });
         // Checked before it is drawn (QA 2026-11-30: a malformed reply crashed the whole page).
@@ -366,6 +366,15 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
   // the phone's QR for photographed pages.
   const hasPdf = attachments.some((a) => a.kind === "pdf") || pending?.attachment?.kind === "pdf";
   const onChip = (c: StripChip) => focusBox(changePrompt(c));
+  // A level picked from the Level chip's list (UX audit 2026-12-04): sent as the very words the student would have
+  // typed ("Change level: A Level"), through the same send as the box (a file waiting in the box goes with it).
+  const onPickChip = (c: StripChip, value: string) => {
+    if (busy) return;
+    const text = `${changePrompt(c)}${value}`;
+    const att = pending?.attachment;
+    if (att) setPending(null);
+    send({ text, attachmentId: att?.id }, text, att ? { add: att, file: att } : undefined);
+  };
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col bg-[var(--page)] text-[var(--text)]">
@@ -431,7 +440,7 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
               <span className="hidden w-9 shrink-0 sm:block"><AriaFace thinking /></span>
               <div>
                 <p className="mb-1 flex items-center gap-2 text-[0.78rem] font-semibold text-[var(--text-muted)]"><span className="-my-1 sm:hidden"><AriaFace thinking small /></span>{teacher.name}</p>
-                <ThinkingDots />
+                <ThinkingDots name={teacher.name} />
               </div>
             </div>
           )}
@@ -449,7 +458,7 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
 
       <div className="shrink-0 border-t border-[var(--border)] bg-[var(--page)] px-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-2 sm:px-5">
         <div className="mx-auto flex w-full max-w-[720px] flex-col gap-2">
-          <PlanStrip chips={chips} onChip={onChip} onStartNow={startNow} startLabel={isReady && lastIsAria ? "Start" : "Start now"} disabled={busy} />
+          <PlanStrip chips={chips} onChip={onChip} onPick={onPickChip} onStartNow={startNow} startLabel={isReady && lastIsAria ? "Start" : "Start now"} disabled={busy} />
           <div className="rounded-[22px] border border-[var(--input-border,var(--border-strong))] bg-[var(--surface)] px-3 pb-2 pt-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.06)] focus-within:border-[var(--accent)]">
             {pending && <div className="mb-2 max-w-[320px]"><AttachmentChip upload={pending} onRemove={() => setPending(null)} /></div>}
             <label htmlFor="planner-box" className="sr-only">Message {teacher.name}</label>

@@ -242,8 +242,10 @@ export function SettingsScreen({
         <div className="flex min-h-0 flex-col">
           <div className="flex shrink-0 items-center justify-between gap-4 border-b border-[var(--hud-line)] px-6 py-3.5">
             <div className="min-w-0">
-              <p className="text-[0.9375rem] font-medium text-[var(--hud-text)]">{SECTIONS.find((s) => s.id === active)?.label}</p>
-              {user?.email && <p className="truncate text-[0.75rem] text-[var(--hud-text-dim)]">{user.email}</p>}
+              {/* The section's own heading names it (the list on the left marks where you are), so the bar
+                  does not repeat it; it says "Settings" only on phones, where that title is hidden. */}
+              <p aria-hidden="true" className="text-[0.9375rem] font-medium text-[var(--hud-text)] sm:hidden">Settings</p>
+              {user?.email && <p className="truncate text-[0.75rem] text-[var(--hud-text-dim)]">Signed in as {user.email}</p>}
             </div>
             <button
               ref={closeRef}

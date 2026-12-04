@@ -13,13 +13,18 @@ import type { PromptTile } from "@/lib/promptTiles";
  */
 /** The home page's chips before (or without) this student's own picks: the owner's design, 2026-11-27. */
 export const STARTER_CHIPS = ["What comes after Photosynthesis?", "Explain time complexity using Big O notation", "Implement a binary search tree"];
+/**
+ * The chips while the ask box is on Practice (UX audit 2026-12-04: lesson chips stayed under a practice box). They
+ * read as practice requests; picking one still only fills the box.
+ */
+export const PRACTICE_CHIPS = ["10 questions on Moles", "Practice questions on quadratic equations", "Exam-style questions on photosynthesis"];
 
 /**
  * `variant="chips"`: the home page's plain chips under the ask box. They never vanish — the starter chips stand
  * in until this student's own picks arrive — and pressing one is handled by `onPick` (the home page puts the
  * words in the box, as the design does).
  */
-export function PromptTiles({ onPick, max = 3, variant = "tiles", center = false }: { onPick: (prompt: string) => void; max?: number; variant?: "tiles" | "chips"; center?: boolean }) {
+export function PromptTiles({ onPick, max = 3, variant = "tiles", center = false, mode = "lesson" }: { onPick: (prompt: string) => void; max?: number; variant?: "tiles" | "chips"; center?: boolean; mode?: "lesson" | "practice" }) {
   const [tiles, setTiles] = useState<PromptTile[]>([]);
 
   useEffect(() => {
@@ -32,9 +37,12 @@ export function PromptTiles({ onPick, max = 3, variant = "tiles", center = false
   }, []);
 
   if (variant === "chips") {
-    const chips = tiles.length > 0 ? tiles.slice(0, max).map((t) => ({ key: t.id, prompt: t.prompt, reason: t.reason })) : STARTER_CHIPS.slice(0, max).map((prompt) => ({ key: prompt, prompt, reason: undefined }));
+    // The student's own picks are lessons ("Help me really understand…"), so Practice shows practice chips instead.
+    const chips = mode === "practice"
+      ? PRACTICE_CHIPS.slice(0, max).map((prompt) => ({ key: prompt, prompt, reason: undefined }))
+      : tiles.length > 0 ? tiles.slice(0, max).map((t) => ({ key: t.id, prompt: t.prompt, reason: t.reason })) : STARTER_CHIPS.slice(0, max).map((prompt) => ({ key: prompt, prompt, reason: undefined }));
     return (
-      <ul className="home-chips" aria-label="Suggested lessons">
+      <ul className="home-chips" aria-label={mode === "practice" ? "Suggested practice" : "Suggested lessons"}>
         {chips.map((c) => (
           <li key={c.key} className="min-w-0 max-w-full">
             <button type="button" className="home-chip" title={c.reason} onClick={() => onPick(c.prompt)}>{c.prompt}</button>

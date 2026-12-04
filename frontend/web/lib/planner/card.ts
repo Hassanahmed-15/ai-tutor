@@ -54,7 +54,7 @@ function partsItem(parts: IntakePart[]): CardItem {
     kind: "parts",
     question: INTAKE_QUESTION,
     multi: true,
-    options: [...parts.map((p) => ({ label: p.label, ...(p.about ? { description: p.about } : {}) })), { label: ALL_NEW, description: "Aria builds every part from the very beginning" }],
+    options: [...parts.map((p) => ({ label: p.label, ...(p.about ? { description: p.about } : {}) })), { label: ALL_NEW, description: "Your tutor builds every part from the very beginning" }],
   };
 }
 
@@ -321,7 +321,7 @@ export function answerCard(slots: PlannerSlots, message: { text: string; choice?
       const checks: CardItem[] = parts
         .filter((p) => p.check && ticked.some((t) => norm(t) === norm(p.label)))
         .slice(0, MAX_INTAKE_CHECKS)
-        .map((p, i) => ({ id: `check-${i}`, kind: "check" as const, question: p.check!.question, part: p.label, answer: p.check!.answer, options: [...p.check!.options.map((label) => ({ label })), { label: NOT_SURE, description: "No problem: Aria teaches it properly" }] }));
+        .map((p, i) => ({ id: `check-${i}`, kind: "check" as const, question: p.check!.question, part: p.label, answer: p.check!.answer, options: [...p.check!.options.map((label) => ({ label })), { label: NOT_SURE, description: "No problem: your tutor teaches it properly" }] }));
       next = { ...next, pending: [...checks, ...rest] };
       if (checks.length) say = checks.length === 1 ? "Nice. One quick check on that." : `Nice. ${checks.length} quick checks on those.`;
       break;

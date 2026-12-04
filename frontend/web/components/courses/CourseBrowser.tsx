@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   ArrowLeft, ArrowRight, Atom, BarChart3, BookOpen, Brain, Briefcase, Calculator, ChevronRight, ClipboardCheck,
   Code2, FlaskConical, Flag, Globe2, Landmark, Languages, Leaf, Loader2, Microscope, Moon, Palette, Scale, Search,
@@ -62,6 +63,30 @@ function gradeLabel(region: Region, g: string): string {
 
 /** A heading without the bookkeeping some sources print before it ("[9] Domain A: …" → "Domain A: …"). */
 const clean = (t: string) => t.replace(/^\s*\[[^\]]*\]\s*/, "");
+
+/**
+ * A lesson title as shown (display only — the lesson, its key and its brief keep the full title):
+ * the tier in brackets becomes a small tag ("Sets: Sets (Core)" → "Sets" + Core), and a "Section: "
+ * prefix that only repeats the lesson or its topic is dropped ("Algebraic manipulation: Indices II"
+ * under "C2.4 Indices II" → "Indices II"). Any other title is left as it is.
+ */
+function splitLessonTitle(title: string, topic: string): { text: string; tag: string | null } {
+  const tier = title.match(/^(.*\S)\s*\((Core|Extended|Supplement(?:ary)?)\)\s*$/i);
+  let text = tier ? tier[1] : title;
+  const tag = tier ? tier[2].charAt(0).toUpperCase() + tier[2].slice(1).toLowerCase() : null;
+  const head = text.match(/^([^:]+):\s*(.+)$/);
+  if (head) {
+    const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+    const topicName = norm(clean(topic).replace(/^[A-Z]?\d+(?:\.\d+)*\s+/, ""));
+    if (norm(head[1]) === norm(head[2]) || norm(head[2]) === topicName) text = head[2];
+  }
+  return { text, tag };
+}
+
+function TierTag({ tag }: { tag: string | null }) {
+  if (!tag) return null;
+  return <span className="ml-2 inline-block shrink-0 rounded-full border border-[var(--hud-line)] px-1.5 py-px align-middle text-[0.68rem] font-medium text-[var(--hud-text-dim)]">{tag}</span>;
+}
 
 /** Region, standard (US: "national" or a state code), level and subject. */
 type Where = { r: Region | null; d?: string | null; l: string | null; s: string | null };
@@ -140,6 +165,11 @@ export function CourseBrowser() {
           <CourseView region={region} standardName={standard && standard.id !== "national" ? standard.name : undefined} level={level} subject={subject} onBack={() => go({ ...where, s: null })} />
         ) : (
           <>
+            {!SHOWCASE && (
+              <Link href="/" className="mb-4 inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[0.9rem] text-[var(--hud-text-dim)] hover:bg-[var(--hud-surface-2)] hover:text-[var(--hud-text)]">
+                <ArrowLeft size={15} aria-hidden="true" /> Home
+              </Link>
+            )}
             <header className="flex flex-wrap items-end justify-between gap-4">
               <div>
                 <h1 className="font-display text-[2.2rem] font-semibold tracking-[-0.01em] text-[var(--hud-text)] sm:text-[2.8rem]">Courses</h1>
@@ -204,14 +234,14 @@ export function CourseBrowser() {
                 )}
 
                 {/* Your level */}
-                <div className="mt-6 flex snap-x gap-3 overflow-x-auto pb-2" role="tablist" aria-label="Level">
+                <div className="mt-6 flex flex-wrap gap-3 pb-2" role="tablist" aria-label="Level">
                   {region.levels.map((l) => {
                     const on = l.id === level?.id;
                     return (
                       <button
                         key={l.id} type="button" role="tab" aria-selected={on}
                         onClick={() => go({ r: region.region, d: where.d, l: l.id, s: null })}
-                        className={`min-w-[150px] shrink-0 snap-start rounded-[16px] border px-5 py-4 text-left transition-colors ${on ? "border-[var(--accent)] bg-[var(--accent-soft)]" : "border-[var(--hud-line)] bg-[var(--hud-surface)] hover:border-[var(--hud-line-strong)]"}`}
+                        className={`min-w-[150px] rounded-[16px] border px-5 py-4 text-left transition-colors ${on ? "border-[var(--accent)] bg-[var(--accent-soft)]" : "border-[var(--hud-line)] bg-[var(--hud-surface)] hover:border-[var(--hud-line-strong)]"}`}
                       >
                         <span className="block text-[1.15rem] font-semibold text-[var(--hud-text)]">{l.name}</span>
                         <span className="mt-0.5 block text-[0.8rem] text-[var(--hud-text-dim)]">{l.detail}</span>
@@ -303,10 +333,19 @@ function CourseView({ region, standardName, level, subject, onBack }: { region: 
     }
     return counts;
   }, [blocks]);
-  const displayLessonTitle = (s: Subtopic, topic: string) => {
+  /** The lesson's title as shown, and its tier tag (Core / Extended) when it has one. */
+  const lessonTitleParts = (s: Subtopic, topic: string) => {
     const title = studentLessonTitle(s.title, s.outcomes, topic);
-    return (titleCounts.get(title) ?? 0) > 1 ? `${title} · ${clean(topic)}` : title;
+    const { text, tag } = splitLessonTitle(title, topic);
+    return { text: (titleCounts.get(title) ?? 0) > 1 ? `${text} · ${clean(topic)}` : text, tag };
   };
+  const displayLessonTitle = (s: Subtopic, topic: string) => {
+    const { text, tag } = lessonTitleParts(s, topic);
+    return tag ? `${text} (${tag})` : text;
+  };
+  // Every topic holding one lesson (IGCSE): lay the topics side by side, not one lesson per row.
+  const singleLessonTopics = Boolean(unit && unit.topics.length > 1 && unit.topics.every((t) => t.subtopics.length <= 1));
+  const fullyMapped = Boolean(tree && subject.verified !== false && tree.build.coverage !== null && tree.build.coverage >= 0.999 && tree.build.missingCodes.length === 0);
   const Icon = ICONS[subject.icon];
 
   return (
@@ -323,12 +362,19 @@ function CourseView({ region, standardName, level, subject, onBack }: { region: 
           <h1 className="font-display text-[2rem] font-semibold leading-tight text-[var(--hud-text)] sm:text-[2.4rem]">{subject.name}</h1>
           <p className="text-[0.88rem] text-[var(--hud-text-dim)]">
             {tree ? [tree.qualification, tree.board, tree.syllabusCode].filter(Boolean).join(" · ") || tree.framework : "Loading…"}
-            {tree?.source.urls[0] && <> · <a href={tree.source.urls[0]} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-[var(--hud-text)]">official syllabus</a></>}
+            {tree?.source.urls[0] && (
+              <> · <a href={tree.source.urls[0]} target="_blank" rel="noreferrer" title={fullyMapped ? "Every lesson here is mapped to the published syllabus" : undefined} className="underline underline-offset-4 hover:text-[var(--hud-text)]">
+                {fullyMapped && <CheckCircle2 size={13} className="mr-1 inline-block align-[-2px] text-[var(--ok)]" aria-hidden="true" />}
+                {fullyMapped ? "Matches the official syllabus" : "official syllabus"}
+              </a></>
+            )}
+            {fullyMapped && !tree?.source.urls[0] && <> · Matches the published syllabus</>}
           </p>
         </div>
       </header>
 
-      {tree && (
+      {/* Only a caveat earns a box; a fully mapped course says so beside its syllabus link above. */}
+      {tree && !fullyMapped && (
         <div className={`mt-4 flex flex-wrap items-center gap-2 rounded-[12px] border px-4 py-3 text-[0.82rem] ${tree.build.coverage !== null && tree.build.coverage < 0.999 ? "border-[var(--warm)] bg-[color-mix(in_srgb,var(--warm)_10%,transparent)] text-[var(--hud-text)]" : "border-[var(--hud-line)] bg-[var(--hud-surface)] text-[var(--hud-text-dim)]"}`}>
           <span className="font-semibold text-[var(--hud-text)]">Curriculum status:</span>
           {subject.verified === false
@@ -381,7 +427,7 @@ function CourseView({ region, standardName, level, subject, onBack }: { region: 
                 </div>
                 <p className="mt-3 text-[0.78rem] text-[var(--hud-text-faint)]">
                   Completion requires every lesson mastered and at least 80% on the class assessment.
-                  {completion.complete ? " Course complete." : next ? ` Recommended next: ${studentLessonTitle(next.title, [], next.unitTitle)}.` : " Take the class assessment to finish."}
+                  {completion.complete ? " Course complete." : next ? ` Recommended next: ${(({ text, tag }) => (tag ? `${text} (${tag})` : text))(splitLessonTitle(studentLessonTitle(next.title, [], next.unitTitle), next.unitTitle))}.` : " Take the class assessment to finish."}
                 </p>
               </div>
             );
@@ -389,13 +435,13 @@ function CourseView({ region, standardName, level, subject, onBack }: { region: 
 
           <div className="mt-6 grid items-start gap-5 lg:grid-cols-[260px_1fr]">
             {/* Units */}
-            <nav aria-label="Units" className="flex gap-2 overflow-x-auto pb-1 lg:sticky lg:top-6 lg:flex-col lg:overflow-visible">
+            <nav aria-label="Units" className="grid gap-2 pb-1 sm:grid-cols-2 lg:sticky lg:top-6 lg:flex lg:flex-col">
               {block.units.map((u, i) => {
                 const on = u.id === unit?.id;
                 const lessons = u.topics.reduce((n, t) => n + t.subtopics.length, 0);
                 return (
                   <button key={u.id} type="button" onClick={() => { setUnitId(u.id); setPicked(null); }}
-                    className={`flex min-w-[200px] items-start gap-3 rounded-[12px] px-3 py-2.5 text-left transition-colors lg:min-w-0 ${on ? "bg-[var(--accent-soft)]" : "hover:bg-[var(--hud-surface-2)]"}`}>
+                    className={`flex min-w-0 items-start gap-3 rounded-[12px] px-3 py-2.5 text-left transition-colors ${on ? "bg-[var(--accent-soft)]" : "hover:bg-[var(--hud-surface-2)]"}`}>
                     <span className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded-full text-[0.72rem] font-semibold ${on ? "bg-[var(--accent)] text-[var(--accent-on)]" : "bg-[var(--hud-surface-2)] text-[var(--hud-text-dim)]"}`}>{i + 1}</span>
                     <span className="min-w-0">
                       <span className={`block text-[0.9rem] leading-snug ${on ? "font-semibold text-[var(--hud-text)]" : "text-[var(--hud-text)]"}`}>{clean(u.title)}</span>
@@ -408,11 +454,11 @@ function CourseView({ region, standardName, level, subject, onBack }: { region: 
 
             {/* Lessons of the unit */}
             {unit && (
-              <div>
+              <div className={singleLessonTopics ? "grid gap-x-3 sm:grid-cols-2" : undefined}>
                 {unit.topics.map((t) => (
-                  <section key={t.id} className="mb-6">
+                  <section key={t.id} className={singleLessonTopics ? "mb-4" : "mb-6"}>
                     <h2 className="text-[0.82rem] font-semibold uppercase tracking-[0.06em] text-[var(--hud-text-dim)]">{clean(t.title)}</h2>
-                    <ul className="mt-2 grid gap-2 sm:grid-cols-2">
+                    <ul className={`mt-2 grid gap-2 ${singleLessonTopics ? "" : "sm:grid-cols-2"}`}>
                       {t.subtopics.map((s) => (
                         <li key={s.id}>
                           <button type="button" onClick={() => setPicked({ lesson: s, grade: block.grade, unit: unit.title, topic: t.title, key: lessonKey(block.grade, unit.id, t.id, s.id), unitId: unit.id, topicId: t.id })}
@@ -423,7 +469,10 @@ function CourseView({ region, standardName, level, subject, onBack }: { region: 
                                 return st === "mastered" ? <CheckCircle2 size={16} className="shrink-0 text-[var(--ok)]" aria-label="Mastered" />
                                   : st === "started" ? <CircleDashed size={16} className="shrink-0 text-[var(--accent-ink)]" aria-label="Started" /> : null;
                               })()}
-                              {displayLessonTitle(s, t.title)}
+                              {(() => {
+                                const { text, tag } = lessonTitleParts(s, t.title);
+                                return <span>{text}<TierTag tag={tag} /></span>;
+                              })()}
                             </span>
                             <span className="shrink-0 text-[0.72rem] text-[var(--hud-text-faint)]">{s.outcomes.length} {s.outcomes.length === 1 ? "goal" : "goals"}</span>
                           </button>
@@ -471,7 +520,12 @@ function CourseView({ region, standardName, level, subject, onBack }: { region: 
           <div role="dialog" aria-modal="true" aria-label={displayLessonTitle(picked.lesson, picked.topic)} className="welcome-dialog relative w-full max-w-lg rounded-t-[20px] border border-[var(--hud-line)] bg-[var(--hud-bg)] p-6 shadow-[var(--elev-2)] sm:rounded-[20px]">
             <button type="button" onClick={() => setPicked(null)} aria-label="Close" className="absolute right-3 top-3 grid size-9 place-items-center rounded-full text-[var(--hud-text-dim)] hover:bg-[var(--hud-surface-2)]"><X size={16} /></button>
             <p className="pr-10 text-[0.75rem] font-medium uppercase tracking-[0.06em] text-[var(--hud-text-faint)]">{gradeLabel(region.region, picked.grade)} · {clean(picked.topic)}</p>
-            <h3 className="mt-1.5 text-[1.35rem] font-semibold leading-snug text-[var(--hud-text)]">{displayLessonTitle(picked.lesson, picked.topic)}</h3>
+            <h3 className="mt-1.5 text-[1.35rem] font-semibold leading-snug text-[var(--hud-text)]">
+              {(() => {
+                const { text, tag } = lessonTitleParts(picked.lesson, picked.topic);
+                return <>{text}<TierTag tag={tag} /></>;
+              })()}
+            </h3>
             <p className="mt-4 text-[0.82rem] font-medium text-[var(--hud-text-dim)]">By the end you can:</p>
             <ul className="mt-2 max-h-[40vh] space-y-2 overflow-y-auto pr-1">
               {picked.lesson.outcomes.map((o, i) => (

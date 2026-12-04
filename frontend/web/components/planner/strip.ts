@@ -7,8 +7,14 @@ import type { Attachment, PlannerHistoryTurn, PlannerMessage, PlannerMode, Plann
 
 export const HISTORY_LIMIT = 24;
 
-/** One chip on the plan strip. `thing` is what "Change <thing>: " names in the box. */
-export type StripChip = { key: string; label: string; value: string; thing: string };
+/**
+ * One chip on the plan strip. `thing` is what "Change <thing>: " names in the box. `bare`: the value reads on its own
+ * ("Knows 1 of 5"), so the strip shows it without its label (UX audit 2026-12-04: "Known Knows 1 of 5").
+ */
+export type StripChip = { key: string; label: string; value: string; thing: string; bare?: boolean };
+
+/** The levels the Level chip offers as a quick pick; picking one sends "Change level: <level>", as if typed. */
+export const LEVEL_PICKS = ["IGCSE", "O Level", "A Level", "Undergraduate"];
 
 const GOAL: Record<NonNullable<PlannerSlots["goal"]>, string> = {
   understand: "Understand it",
@@ -59,6 +65,8 @@ export function stripChips(slots: PlannerSlots, attachments: Attachment[] = []):
   if (slots.exam && slots.exam !== slots.level) add("exam", "Exam", clip(slots.exam, 22));
   add("goal", "Goal", slots.goal && GOAL[slots.goal]);
   add("known", "Known", slots.known && knownLabel(slots.known), "what you know");
+  const known = out.find((c) => c.key === "known");
+  if (known) known.bare = true;
   if (slots.source) {
     const a = attachments.find((x) => x.id === slots.source!.attachmentId);
     const bits = [a ? clip(a.name, 22) : "Your file", slots.source.fidelity, scopeLabel(slots.source.scope)].filter(Boolean);

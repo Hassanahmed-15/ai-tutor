@@ -64,7 +64,7 @@ import type { DocumentPage, NormalisedRect, PageSelection } from "@/components/u
 import { PageStack } from "@/components/upload/PageStack";
 import { PageStackSkeleton } from "@/components/upload/PageStackSkeleton";
 import { VoicePromptButton } from "@/components/upload/VoicePromptButton";
-import { ArrowRight, CheckCircle2, ChevronDown, ChevronLeft, ChevronUp, ClipboardCheck, FileText, Layers, Loader2, Mic, MicOff, Play, Sparkles, X } from "lucide-react";
+import { ArrowRight, CheckCircle2, ChevronDown, ChevronLeft, ChevronUp, ClipboardCheck, FileText, Layers, Loader2, Mic, MicOff, Pause, Play, RotateCcw, Sparkles, X } from "lucide-react";
 import { isPointingPhrase, looksLikeTitle, subjectFromTranscript } from "@/lib/pdfFocus";
 import { DOCUMENT_LIMITS } from "@/lib/documentLimits";
 import { documentLectureTitle, lectureSubject } from "@/lib/lectureSubject";
@@ -310,6 +310,11 @@ type BuildCost =
    * summarizes what they saw. Fetched once per lecture and kept, so reopening it is free.
    */
   const [lectureCompleted, setLectureCompleted] = useState(false);
+  /**
+   * Display only (UX audit 2026-12-04): where the student pressed End lesson, when it was before the last
+   * board, so the end screen says "Stopped at part N of M" rather than "Lecture complete". Saves nothing.
+   */
+  const [stoppedAt, setStoppedAt] = useState<{ part: number; of: number } | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [lectureSummary, setLectureSummary] = useState<LectureSummary | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
@@ -4311,6 +4316,22 @@ type BuildCost =
   }
 
   /**
+   * The standard player's End lesson and natural end, wrapped only to note for the end screen where the
+   * student stopped (display state). The handlers themselves run unchanged. N of M is the player's own
+   * count (its `totalBeatCount`, else the boards it has).
+   */
+  function endLectureFromPlayer() {
+    const of = Math.max(1, progressivePlannedBeatCount ? progressivePlannedBeatCount + detourCount : beats.length);
+    const at = lecturePlayheadRef.current;
+    setStoppedAt(at >= 0 && at < of - 1 ? { part: at + 1, of } : null);
+    finishLectureUnderstood();
+  }
+  function lectureCompleteFromPlayer() {
+    setStoppedAt(null);
+    onLectureComplete();
+  }
+
+  /**
    * PRACTICE SHEET (owner 2026-11-27): 6 exam-style questions on what this lecture or course lesson taught, answered on
    * screen and on paper (phone scan), marked by Aria. The test is components/practice/PracticeExam with a ready plan.
    */
@@ -4559,6 +4580,80 @@ type BuildCost =
     ? <NotesPdfButton sessionId={progressiveSessionId} asked={askedNotes} />
     : null;
 
+  if (phase === "finished" && clickableMindMap) {
+    /*
+     * THE STANDARD LECTURE'S LAST SCREEN (UX audit 2026-12-04). The end screen (TestOfferScreen) now holds
+     * the test, notes, mind map and summary itself, so this one — reached from a test's results — no longer
+     * repeats them: replay this lecture, start something new, or go home. Same handlers as before.
+     * The old headline ("Finished. It will not run that way again.") read like an error.
+     */
+    return (
+      <main className="hud-canvas hud-grain theme-glow relative flex min-h-screen items-center justify-center px-6">
+        <section className="relative z-10 mx-auto flex max-w-3xl flex-col justify-center">
+          <h1 className="hud-materialize font-display text-[2.6rem] leading-[1.02] tracking-[-0.03em] text-[var(--hud-text)] sm:text-[3.6rem]">
+            All done, well learned.
+            <br />
+            <span className="text-[var(--hud-text-dim)]">Replay it any time.</span>
+          </h1>
+          <p
+            className="hud-materialize mt-8 max-w-md text-[1.02rem] leading-[1.7] text-[var(--hud-text-dim)]"
+            style={{ animationDelay: "0.1s" }}
+          >
+            Replay plays this same lecture on {builtTopic || "your topic"} again. Something new plans a fresh one.
+          </p>
+          <div className="hud-materialize mt-10 flex flex-wrap items-center gap-7" style={{ animationDelay: "0.18s" }}>
+            {courseSeries && courseSeries.part < courseSeries.parts && (
+              <button
+                onClick={startNextCourseLesson}
+                data-next-lesson=""
+                className="hud-btn-primary rounded-[var(--radius)] px-9 py-4 text-[0.95rem]"
+                title={courseSeries.titles[courseSeries.part]?.join(" · ")}
+              >
+                Next: Lesson {courseSeries.part + 1} of {courseSeries.parts}
+              </button>
+            )}
+            <button
+              onClick={replayLecture}
+              className={courseSeries && courseSeries.part < courseSeries.parts ? "text-sm font-semibold text-[var(--hud-text)] underline-offset-4 transition-colors hover:underline" : "hud-btn-primary rounded-[var(--radius)] px-9 py-4 text-[0.95rem]"}
+            >
+              Replay
+            </button>
+            <button
+              onClick={onExit}
+              className="text-sm font-semibold text-[var(--hud-text)] underline-offset-4 transition-colors hover:underline"
+            >
+              Something new
+            </button>
+            <button
+              onClick={() => go("landing")}
+              className="text-sm text-[var(--hud-text-dim)] transition-colors hover:text-[var(--hud-text)]"
+            >
+              Home
+            </button>
+          </div>
+          {/* Reached after a test: the lecture's notes, mind map and summary stay one quiet click away. */}
+          {(notesPdf || lectureCompleted) && (
+            <div className="hud-materialize mt-8 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-[var(--hud-line)] pt-5" style={{ animationDelay: "0.24s" }}>
+              {notesPdf}
+              {lectureCompleted && (
+                <button onClick={openMindMap} data-mind-map="" className="text-sm text-[var(--hud-text-dim)] underline-offset-4 transition-colors hover:text-[var(--hud-text)] hover:underline">
+                  Mind map
+                </button>
+              )}
+              {lectureCompleted && (
+                <button onClick={openLectureSummary} data-summarize-lecture="" className="text-sm text-[var(--hud-text-dim)] underline-offset-4 transition-colors hover:text-[var(--hud-text)] hover:underline">
+                  One-slide summary
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+        {summaryOverlay}
+        {mindMapOverlay}
+      </main>
+    );
+  }
+
   if (phase === "finished") {
     return (
       <main className="hud-canvas hud-grain theme-glow relative flex min-h-screen items-center justify-center px-6">
@@ -4672,9 +4767,19 @@ type BuildCost =
         onPracticeSheet={practiceExamOn() && beats.length ? openPracticeSheet : undefined}
         notesPdf={notesPdf}
         next={courseSeries && courseSeries.part < courseSeries.parts ? { label: `Next: Lesson ${courseSeries.part + 1} of ${courseSeries.parts}`, detail: courseSeries.titles[courseSeries.part]?.join(" · ") ?? "", onClick: startNextCourseLesson } : undefined}
+        /* The standard lecture's end screen holds every choice itself (UX audit 2026-12-04), so the
+           "I'm done for now" step and the floating Mind map / Summarize buttons are not needed there.
+           The other tracks keep this screen exactly as it was. */
+        standard={clickableMindMap}
+        stoppedAt={clickableMindMap ? stoppedAt : null}
+        onReplay={replayLecture}
+        onMindMap={lectureCompleted ? openMindMap : undefined}
+        onSummary={lectureCompleted ? openLectureSummary : undefined}
+        onSomethingNew={onExit}
+        onHome={() => go("landing")}
       />
       {/* The student lands here the moment the lecture ends — the summary is one click away. */}
-      {!summaryOpen && !mindMapOpen && summaryButton}
+      {!clickableMindMap && !summaryOpen && !mindMapOpen && summaryButton}
       {summaryOverlay}
       {mindMapOverlay}
       </>
@@ -4831,7 +4936,7 @@ type BuildCost =
         // plus the overlay. The gate lives in lib/adhd/gate.ts so this is the one place that asks.
         // The mic is on when the lecture opens (owner, 2026-10-18): the student talks to Aria without
         // finding a button first. It opens on Play — the click the browser needs to ask for it.
-        player = <LessonPlayer beats={beats} title={builtTopic} onExit={endLectureToHome} onComplete={onLectureComplete} onUnderstood={finishLectureUnderstood} onAskedNotes={setAskedNotes} onCheckpointGraded={recordCheckpointGrade} autoVoiceAssistant mood={moodString} adhd={isAdhdLearner(profile)} startIndex={replayStartIndex} review={slideReviewState} autoStart={!slideReviewState} sourceDocument={sourceDocument} slideContext={slideContext} ocrTranscript={ocrTranscript} documentId={documentId ?? ""} lessonQuestion={uploadFocus} fullDocumentText={fullDocumentText} hasMoreBeats={!progressiveComplete} holdForNextBoard={clickableMindMap && csLecture} totalBeatCount={progressivePlannedBeatCount ? progressivePlannedBeatCount + detourCount : undefined} plannedParts={chatPlannedParts} onBeatIndexChange={onLectureBeatChange} onLearnerInteraction={captureLearnerInteraction} onCheckAnswer={onCheckAnswer} onSummarize={openLectureSummary} summaryUnlocked={lectureCompleted} selectionPages={selectionPages} focusPages={clickableMindMap ? focusPages : undefined} sourceScope={playerScope} captions={profile?.captions === true} />;
+        player = <LessonPlayer beats={beats} title={builtTopic} onExit={endLectureToHome} onComplete={lectureCompleteFromPlayer} onUnderstood={endLectureFromPlayer} onAskedNotes={setAskedNotes} onCheckpointGraded={recordCheckpointGrade} autoVoiceAssistant mood={moodString} adhd={isAdhdLearner(profile)} startIndex={replayStartIndex} review={slideReviewState} autoStart={!slideReviewState} sourceDocument={sourceDocument} slideContext={slideContext} ocrTranscript={ocrTranscript} documentId={documentId ?? ""} lessonQuestion={uploadFocus} fullDocumentText={fullDocumentText} hasMoreBeats={!progressiveComplete} holdForNextBoard={clickableMindMap && csLecture} totalBeatCount={progressivePlannedBeatCount ? progressivePlannedBeatCount + detourCount : undefined} plannedParts={chatPlannedParts} onBeatIndexChange={onLectureBeatChange} onLearnerInteraction={captureLearnerInteraction} onCheckAnswer={onCheckAnswer} onSummarize={openLectureSummary} summaryUnlocked={lectureCompleted} selectionPages={selectionPages} focusPages={clickableMindMap ? focusPages : undefined} sourceScope={playerScope} captions={profile?.captions === true} />;
     }
     return (
       <div className="relative">
@@ -5357,7 +5462,27 @@ function TestOfferScreen({
   notesPdf,
   onGoDeeper,
   onPracticeSheet,
+  standard = false,
+  stoppedAt = null,
+  onReplay,
+  onMindMap,
+  onSummary,
+  onSomethingNew,
+  onHome,
 }: {
+  /**
+   * The standard lecture (UX audit 2026-12-04): one primary action (the test), the secondary cards (practice
+   * sheet, go deeper, replay) and a row of small links (notes, mind map, summary, something new, home), so
+   * no second "I'm done for now" screen is needed. False: the screen is exactly as it was (other tracks).
+   */
+  standard?: boolean;
+  /** Ended with End lesson before the last board: say where, never "complete". */
+  stoppedAt?: { part: number; of: number } | null;
+  onReplay?: () => void;
+  onMindMap?: () => void;
+  onSummary?: () => void;
+  onSomethingNew?: () => void;
+  onHome?: () => void;
   mode: TrackMeta;
   topic: string;
   loading: boolean;
@@ -5385,16 +5510,23 @@ function TestOfferScreen({
   return (
     <section className="hud-canvas hud-grain theme-glow relative z-10 grid min-h-screen w-full place-items-center overflow-y-auto p-6 lg:p-10">
       <div className="relative z-10 w-full max-w-xl">
-        <p className="inline-flex items-center gap-2 text-[0.8rem] font-medium text-[var(--hud-cyan-bright)]">
-          <CheckCircle2 aria-hidden="true" size={16} strokeWidth={2} />
-          Lecture complete
-        </p>
+        {stoppedAt ? (
+          <p className="inline-flex items-center gap-2 text-[0.8rem] font-medium text-[var(--hud-text-dim)]" data-stopped-at="">
+            <Pause aria-hidden="true" size={16} strokeWidth={2} />
+            Stopped at part {stoppedAt.part} of {stoppedAt.of}
+          </p>
+        ) : (
+          <p className="inline-flex items-center gap-2 text-[0.8rem] font-medium text-[var(--hud-cyan-bright)]">
+            <CheckCircle2 aria-hidden="true" size={16} strokeWidth={2} />
+            Lecture complete
+          </p>
+        )}
         <h1 className="mt-4 font-display text-[2.2rem] leading-[1.1] tracking-[-0.025em] text-[var(--hud-text)] sm:text-[2.7rem]">
-          Nice work. What would you like to do next?
+          {stoppedAt ? "What would you like to do next?" : "Nice work. What would you like to do next?"}
         </h1>
         {topic && (
           <p className="mt-4 text-[1rem] leading-relaxed text-[var(--hud-text-dim)]">
-            You just finished <span className="text-[var(--hud-text)]">{topic}</span>.
+            {stoppedAt ? <>You stopped partway through <span className="text-[var(--hud-text)]">{topic}</span>.</> : <>You just finished <span className="text-[var(--hud-text)]">{topic}</span>.</>}
           </p>
         )}
 
@@ -5473,8 +5605,50 @@ function TestOfferScreen({
               <ArrowRight aria-hidden="true" size={18} className="shrink-0 text-[var(--hud-text-faint)] transition-transform group-hover:translate-x-0.5" />
             </button>
           )}
+
+          {standard && onReplay && (
+            <button type="button" onClick={onReplay} disabled={loading} data-replay-lecture="" className={`${card} hover:bg-[var(--hud-surface)]`} style={{ borderColor: "var(--hud-line)" }}>
+              <span className="grid size-10 shrink-0 place-items-center rounded-full border" style={{ borderColor: "var(--hud-line-strong)", color: "var(--hud-text-dim)" }}>
+                <RotateCcw aria-hidden="true" size={18} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[1rem] font-semibold text-[var(--hud-text)]">Replay</span>
+                <span className="mt-0.5 block text-[0.85rem] leading-snug text-[var(--hud-text-dim)]">
+                  Watch this same lecture again from the start. It is saved in your Library too.
+                </span>
+              </span>
+              <ArrowRight aria-hidden="true" size={18} className="shrink-0 text-[var(--hud-text-faint)] transition-transform group-hover:translate-x-0.5" />
+            </button>
+          )}
         </div>
 
+        {standard ? (
+          /* Small links, in the flow of the page: the old floating Mind map / Summarize buttons sat over
+             the Go deeper card's text. Each calls the same handler it did before. */
+          <nav aria-label="More for this lecture" className="mt-7 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 border-t border-[var(--hud-line)] pt-5">
+            {notesPdf}
+            {onMindMap && (
+              <button type="button" onClick={onMindMap} data-mind-map="" className="text-sm font-semibold text-[var(--hud-text)] underline-offset-4 transition-colors hover:underline">
+                Mind map
+              </button>
+            )}
+            {onSummary && (
+              <button type="button" onClick={onSummary} data-summarize-lecture="" className="text-sm font-semibold text-[var(--hud-text)] underline-offset-4 transition-colors hover:underline">
+                One-slide summary
+              </button>
+            )}
+            {onSomethingNew && (
+              <button type="button" onClick={onSomethingNew} className="text-sm text-[var(--hud-text-dim)] underline-offset-4 transition-colors hover:text-[var(--hud-text)] hover:underline">
+                Something new
+              </button>
+            )}
+            {onHome && (
+              <button type="button" onClick={onHome} className="text-sm text-[var(--hud-text-dim)] underline-offset-4 transition-colors hover:text-[var(--hud-text)] hover:underline">
+                Home
+              </button>
+            )}
+          </nav>
+        ) : (
         <div className="mt-6 text-center">
           {notesPdf && <div className="mb-3 flex justify-center">{notesPdf}</div>}
           <button
@@ -5486,6 +5660,7 @@ function TestOfferScreen({
             I&apos;m done for now
           </button>
         </div>
+        )}
       </div>
     </section>
   );

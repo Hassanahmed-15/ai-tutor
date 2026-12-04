@@ -107,6 +107,15 @@ export interface BoardDockProps {
   leading?: React.ReactNode;
   center?: React.ReactNode;
   trailing?: React.ReactNode;
+  /** The teacher's name in the dock's labels ("Ask Zara"). Default Aria, so other docks read as before. */
+  tutorName?: string;
+  /**
+   * The board already shows where the student is (the canvas board's "2 / 14" map), so the dock's
+   * "Part 2 of 14" is kept for screen readers only rather than shown twice.
+   */
+  positionShownElsewhere?: boolean;
+  /** Short visible words beside the icon-only buttons on a screen wide enough for them (the standard lecture). */
+  showButtonText?: boolean;
 }
 
 export function BoardDock(props: BoardDockProps) {
@@ -146,6 +155,8 @@ export function BoardDock(props: BoardDockProps) {
   }, [toolsOpen, props]);
 
   const marking = props.tool !== "none";
+  const tutor = props.tutorName || "Aria";
+  const text = props.showButtonText;
 
   return (
     <div className={`pointer-events-auto flex shrink-0 items-center justify-center gap-2 px-2 pb-2 sm:px-3 sm:pb-3 ${props.wide ? "pt-0" : "pt-2"}`}>
@@ -238,6 +249,7 @@ export function BoardDock(props: BoardDockProps) {
             }}
             active={marking || toolsOpen}
             label={marking ? "Marking up — click to stop" : "Mark up the board"}
+            text={text ? (marking ? "Stop" : "Mark up") : undefined}
             /* The tools popover opens directly above this button, so its own tooltip would land on
              * top of the thing it just opened and cover the tool labels. */
             suppressTooltip={toolsOpen}
@@ -287,7 +299,7 @@ export function BoardDock(props: BoardDockProps) {
             className="flex h-11 max-w-[16rem] items-center gap-2 rounded-xl bg-[var(--hud-cyan)] px-3.5 text-[0.84rem] font-medium text-[var(--accent-on)] transition hover:bg-[var(--accent-hover)] disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hud-cyan)]"
           >
             <Sparkles size={16} />
-            <span className="truncate">{props.busy ? "Asking Aria…" : props.explainSelectionLabel}</span>
+            <span className="truncate">{props.busy ? `Asking ${tutor}…` : props.explainSelectionLabel}</span>
           </button>
         )}
 
@@ -315,33 +327,44 @@ export function BoardDock(props: BoardDockProps) {
         )}
 
         {props.onSummarize && (
-          <button
-            onClick={props.onSummarize}
-            disabled={!props.summaryUnlocked}
-            data-summarize-lecture=""
-            title={props.summaryUnlocked ? "See the whole lecture on one slide" : "Finish the whole lecture to unlock the one-slide summary"}
-            aria-label={props.summaryUnlocked ? "Summarize the lecture in one slide" : "Summarize the lecture — unlocks when you finish the lecture"}
-            className="flex h-11 w-11 items-center justify-center gap-2 rounded-xl border border-[var(--hud-line)] px-0 text-[0.84rem] font-semibold text-[var(--hud-text)] transition hover:bg-[var(--hud-surface-2)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hud-cyan)] sm:w-auto sm:px-3.5"
+          /* A disabled button shows no tooltip of its own (it takes no pointer events), so the reason it
+           * is greyed out lives on this wrapper: hovering it says when the summary becomes available. */
+          <span
+            className="group relative flex"
+            title={props.summaryUnlocked ? "See the whole lecture on one slide" : "Available when the lesson ends"}
           >
-            <FileText size={16} />
-            <span className="hidden sm:inline">Summarize</span>
-          </button>
+            <button
+              onClick={props.onSummarize}
+              disabled={!props.summaryUnlocked}
+              data-summarize-lecture=""
+              aria-label={props.summaryUnlocked ? "Summarize the lecture in one slide" : "Summarize the lecture — available when the lesson ends"}
+              className="flex h-11 w-11 items-center justify-center gap-2 rounded-xl border border-[var(--hud-line)] px-0 text-[0.84rem] font-semibold text-[var(--hud-text)] transition hover:bg-[var(--hud-surface-2)] disabled:pointer-events-none disabled:opacity-35 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hud-cyan)] sm:w-auto sm:px-3.5"
+            >
+              <FileText size={16} />
+              <span className="hidden sm:inline">Summarize</span>
+            </button>
+            {!props.summaryUnlocked && (
+              <span aria-hidden="true" className="pointer-events-none absolute bottom-[calc(100%+8px)] left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-lg bg-[var(--hud-text)] px-2.5 py-1.5 text-[0.72rem] font-medium text-[var(--hud-bg)] opacity-0 shadow-[var(--elev-2)] transition group-hover:opacity-100">
+                Available when the lesson ends
+              </span>
+            )}
+          </span>
         )}
 
         {props.onToggleAsk && (
-          <DockButton onClick={props.onToggleAsk} active={props.askOpen} label={props.askOpen ? "Close the questions" : "Ask Aria"}>
+          <DockButton onClick={props.onToggleAsk} active={props.askOpen} label={props.askOpen ? "Close the questions" : `Ask ${tutor}`} text={text ? "Ask" : undefined}>
             <MessageCircle size={19} />
           </DockButton>
         )}
 
         {props.onToggleAvatar && (
-          <DockButton onClick={props.onToggleAvatar} active={props.avatarOn} label={props.avatarOn ? "Hide Aria" : "Show Aria"}>
+          <DockButton onClick={props.onToggleAvatar} active={props.avatarOn} label={props.avatarOn ? `Hide ${tutor}` : `Show ${tutor}`}>
             <UserRound size={19} />
           </DockButton>
         )}
 
         {props.onToggleAvatarFlies && (
-          <DockButton onClick={props.onToggleAvatarFlies} active={props.avatarFlies} label={props.avatarFlies ? "Aria points at the board — click to keep her in her corner" : "Let Aria point at the board"}>
+          <DockButton onClick={props.onToggleAvatarFlies} active={props.avatarFlies} label={props.avatarFlies ? tutor === "Aria" ? "Aria points at the board — click to keep her in her corner" : `${tutor} points at the board — click to keep ${tutor} in the corner` : `Let ${tutor} point at the board`}>
             <MousePointer2 size={18} />
           </DockButton>
         )}
@@ -350,7 +373,8 @@ export function BoardDock(props: BoardDockProps) {
           <DockButton
             onClick={props.onToggleMic}
             active={props.micOn}
-            label={props.micOn ? "Microphone on — click to mute" : "Talk to Aria"}
+            label={props.micOn ? "Microphone on — click to mute" : `Talk to ${tutor}`}
+            text={text ? (props.micOn ? "Mute" : "Talk") : undefined}
             tone={props.micOn ? "live" : "default"}
           >
             {props.micOn ? <Mic size={19} /> : <MicOff size={19} />}
@@ -362,7 +386,7 @@ export function BoardDock(props: BoardDockProps) {
       </div>
 
       {!props.wide && (
-        <p className="hidden text-[0.8rem] tabular-nums text-[var(--hud-text-dim)] sm:block" aria-live="polite">
+        <p className={props.positionShownElsewhere ? "sr-only" : "hidden text-[0.8rem] tabular-nums text-[var(--hud-text-dim)] sm:block"} aria-live="polite">
           {props.positionLabel}
         </p>
       )}
@@ -379,6 +403,7 @@ function DockButton({
   shortcut,
   tone = "default",
   suppressTooltip,
+  text,
 }: {
   children: React.ReactNode;
   onClick?: () => void;
@@ -388,6 +413,8 @@ function DockButton({
   shortcut?: string;
   tone?: "default" | "live";
   suppressTooltip?: boolean;
+  /** A short visible word beside the icon, on a wide screen only (the full label stays the tooltip). */
+  text?: string;
 }) {
   return (
     <button
@@ -396,7 +423,7 @@ function DockButton({
       aria-label={label}
       aria-pressed={active}
       title={shortcut ? `${label} (${shortcut})` : label}
-      className={`group relative flex h-11 w-11 items-center justify-center rounded-xl transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hud-cyan)] disabled:opacity-25 ${
+      className={`group relative flex h-11 w-11 items-center justify-center gap-1.5 rounded-xl transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hud-cyan)] disabled:opacity-25 ${text ? "2xl:w-auto 2xl:px-3" : ""} ${
         active
           ? tone === "live"
             ? "bg-[var(--danger-dim)] text-[var(--hud-danger)]"
@@ -405,9 +432,11 @@ function DockButton({
       }`}
     >
       {children}
-      {/* A real tooltip, because an icon alone does not tell a first-time user what it does. */}
+      {text && <span aria-hidden="true" className="hidden text-[0.8rem] font-medium 2xl:inline">{text}</span>}
+      {/* A real tooltip, because an icon alone does not tell a first-time user what it does. Above the
+          board's own overlays (z-40), which used to hide it where the dock meets the board. */}
       {!suppressTooltip && (
-        <span className="pointer-events-none absolute bottom-[calc(100%+8px)] left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-lg bg-[var(--hud-text)] px-2.5 py-1.5 text-[0.72rem] font-medium text-[var(--hud-bg)] opacity-0 shadow-[var(--elev-2)] transition group-hover:opacity-100 group-focus-visible:opacity-100">
+        <span className="pointer-events-none absolute bottom-[calc(100%+8px)] left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-lg bg-[var(--hud-text)] px-2.5 py-1.5 text-[0.72rem] font-medium text-[var(--hud-bg)] opacity-0 shadow-[var(--elev-2)] transition group-hover:opacity-100 group-focus-visible:opacity-100">
           {label}
           {shortcut && <span className="ml-1.5 opacity-60">{shortcut}</span>}
         </span>

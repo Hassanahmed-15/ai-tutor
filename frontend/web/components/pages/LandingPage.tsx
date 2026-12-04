@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, ArrowUp, BookOpen, CircleHelp, ClipboardCheck, Gamepad2, GraduationCap, Paperclip, Smartphone, Waypoints, X } from "lucide-react";
+import { ArrowRight, ArrowUp, BookOpen, CircleHelp, Gamepad2, GraduationCap, Paperclip, Smartphone, Waypoints, X } from "lucide-react";
 import type { PageName } from "@/components/hud/HudKit";
 import { setPendingBrief, type CapturedDocument } from "@/lib/pendingBrief";
 import { PhoneCapturePanel } from "@/components/upload/PhoneCapturePanel";
@@ -31,6 +31,13 @@ import { clearKeptChat, keptChat, keepChat } from "@/components/planner/keep";
 import { chatPlannerOn } from "@/components/planner/switch";
 import type { AttachInput, PlannerResult } from "@/components/planner/types";
 import { toExamPlan } from "@/lib/planner/worksheet";
+
+/**
+ * A labelled header door (My map, Guide), drawn like `.home-round` but wide enough for its word. The word's size sits
+ * on its span: globals.css gives buttons `font: inherit`, which beats a utility class on the button itself.
+ */
+const HEADER_PILL =
+  "inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--card-glass)] px-[10px] text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] aria-pressed:border-[var(--accent)] aria-pressed:text-[var(--accent)] sm:px-3.5";
 
 /**
  * THE FRONT PAGE, with as little to read as a page can have: Aria herself saying hello, one place
@@ -102,10 +109,6 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
   const adhd = isAdhdLearner(profile);
   const canStart = topic.trim().length > 0;
   const practising = mode === "practice";
-  function practiseInBox() {
-    setMode("practice");
-    briefRef.current?.focus();
-  }
 
   function openChat(next: { mode: "lesson" | "practice"; text?: string; attachment?: AttachInput }) {
     setChatError(null);
@@ -285,13 +288,14 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
         <nav aria-label="Main" className="flex items-center gap-2.5">
           {/* Desktop app only: how to mark anything on the screen, in a panel under this door. */}
           {user && <ScreenMarkHelp />}
+          {/* Map and Guide say what they are (UX audit 2026-12-04: four unlabelled icons); theme and account stay icons. */}
           {user && (
-            <button type="button" onClick={() => go("knowledge")} aria-label="Map: what to review next" title="Map" className="home-round">
-              <Waypoints aria-hidden="true" size={17} strokeWidth={1.8} />
+            <button type="button" onClick={() => go("knowledge")} aria-label="My map: what to review next" title="My map: what you know and what to review next" className={HEADER_PILL}>
+              <Waypoints aria-hidden="true" size={16} strokeWidth={1.8} /> <span className="text-[0.8125rem] font-medium">My map</span>
             </button>
           )}
-          <button type="button" onClick={() => setGuideOpen(true)} aria-pressed={guideOpen} aria-label="Guide" title="Guide" className="home-round">
-            <CircleHelp aria-hidden="true" size={17} strokeWidth={1.8} />
+          <button type="button" onClick={() => setGuideOpen(true)} aria-pressed={guideOpen} aria-label="Guide: how Aria works" title="Guide: how Aria works" className={HEADER_PILL}>
+            <CircleHelp aria-hidden="true" size={16} strokeWidth={1.8} /> <span className="hidden text-[0.8125rem] font-medium sm:inline">Guide</span>
           </button>
           <ThemeToggle />
           {user && (
@@ -303,6 +307,7 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
                 data-account-button
                 onClick={openSettings}
                 aria-label={`Account: ${user.username}`}
+                title="Account and settings"
                 className="home-round text-[0.875rem] font-semibold uppercase"
               >
                 {(profile?.displayName ?? user.username).trim().charAt(0) || "A"}
@@ -382,6 +387,7 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
             {/* Picking a chip puts its words in the box, as the design does; Enter or the arrow starts it. */}
             <PromptTiles
               variant="chips"
+              mode={mode}
               onPick={(prompt) => {
                 setTopic(prompt);
                 briefRef.current?.focus();
@@ -394,7 +400,9 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
             {user && (
               <nav className="home-explore" aria-labelledby="home-explore">
                 <h3 id="home-explore">Explore</h3>
-                <div className="home-shelf is-four">
+                {/* Three rooms: Practice questions is the ask box's own Practice switch, so it is not a card here as well
+                    (UX audit 2026-12-04: the card only flipped that switch). */}
+                <div className="home-shelf">
                   <a className="home-row" href="/courses" aria-label="Browse courses">
                     <span className="home-ico" aria-hidden="true"><GraduationCap size={20} strokeWidth={1.8} /></span>
                     <span className="home-rb"><b>Courses</b><span>IGCSE, O Level, A Level, AP</span></span>
@@ -405,12 +413,7 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
                     <span className="home-rb"><b>Library</b><span>Every lecture you take</span></span>
                     <span className="home-go" aria-hidden="true"><ArrowRight size={14} /></span>
                   </button>
-                  {/* Owner 2026-11-27: Practice questions and Games here instead of Map (Map is in the header). */}
-                  <button type="button" className="home-row is-sky" onClick={practiseInBox} aria-label="Practice questions" aria-pressed={practising}>
-                    <span className="home-ico" aria-hidden="true"><ClipboardCheck size={20} strokeWidth={1.8} /></span>
-                    <span className="home-rb"><b>Practice questions</b><span>Exam-style tests, marked by Aria</span></span>
-                    <span className="home-go" aria-hidden="true"><ArrowRight size={14} /></span>
-                  </button>
+                  {/* Owner 2026-11-27: Games here instead of Map (Map is in the header). */}
                   <a className="home-row is-amber" href="/games/math-quest" aria-label="Games: Math Quest">
                     <span className="home-ico" aria-hidden="true"><Gamepad2 size={20} strokeWidth={1.8} /></span>
                     <span className="home-rb"><b>Games</b><span>Math Quest: a maths adventure</span></span>
