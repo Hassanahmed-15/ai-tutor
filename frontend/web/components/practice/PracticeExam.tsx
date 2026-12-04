@@ -283,7 +283,7 @@ export function PracticeExam({ topic, go, onDone, preset, onReview }: {
     if (needsCoverageCheck(p.topic, p.source)) {
       setChecking(true);
       try {
-        const r = await post<{ covers?: boolean; materialTopic?: string }>("/api/practice/coverage", { plan: p });
+        const r = await post<{ covers?: boolean; materialTopic?: string }>("/api/practice/material-check", { plan: p });
         if (r.covers === false) { setMismatch({ plan: p, materialTopic: r.materialTopic || p.source!.title }); return; }
       } catch { /* the check never stops a test: write it as planned */ } finally { setChecking(false); }
     }
