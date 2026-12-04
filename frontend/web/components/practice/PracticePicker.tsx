@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowRight, Dices, History, Loader2 } from "lucide-react";
+import { ArrowRight, History, Loader2, PenLine } from "lucide-react";
 import { fetchReplay, shelfFor, SOURCE_ICONS, useLectureHistory } from "@/components/lecture/LectureHistory";
 import { useAuth } from "@/components/auth/AuthGate";
 import { boardTitles, lectureSource, sheetPlan } from "@/lib/practice/source";
@@ -9,8 +9,8 @@ import type { PracticePreset } from "./PracticeExam";
 
 /**
  * WHAT TO PRACTISE, on the front page in Practice mode (owner 2026-11-27): a lecture the student already watched (its
- * boards become the practice sheet's source, lib/practice/source.ts), or any topic — typed in the box above, or a
- * random one of the student's own suggested topics (/api/learner-profile/tiles).
+ * boards become the practice sheet's source, lib/practice/source.ts), or any topic — typed in the box above, or one
+ * of the student's own suggested topics (/api/learner-profile/tiles).
  */
 type Tile = { id: string; prompt: string; reason?: string };
 
@@ -91,18 +91,10 @@ export function PracticePicker({ onSheet, onTopic, columns = 2 }: { onSheet: (pr
 
       <section aria-labelledby="practice-any-topic" className={CARD}>
         <h2 id="practice-any-topic" className="flex items-center gap-2 text-[1rem] font-semibold text-[var(--hud-text)]">
-          <Dices size={17} strokeWidth={1.9} aria-hidden /> Any topic
+          <PenLine size={17} strokeWidth={1.9} aria-hidden /> Any topic
         </h2>
-        <p className="text-[0.8125rem] leading-relaxed text-[var(--hud-text-dim)]">Type a topic in the box above, or let Aria pick one for you. A few questions first, then your test.</p>
-        <button
-          type="button"
-          disabled={!tiles.length}
-          onClick={() => { const t = tiles[Math.floor(Math.random() * tiles.length)]; if (t) onTopic(t.prompt); }}
-          className="hud-btn-primary inline-flex items-center justify-center gap-2 self-start rounded-full px-4 py-2 text-[0.875rem] font-semibold disabled:opacity-50"
-          data-practice-random=""
-        >
-          <Dices size={15} aria-hidden /> Random topic
-        </button>
+        {/* No "Random topic" (owner, 2026-12-04): the student names the topic, or picks one of their own suggestions. */}
+        <p className="text-[0.8125rem] leading-relaxed text-[var(--hud-text-dim)]">Type a topic in the box above{tiles.length > 0 ? ", or pick one of these" : ""}. A few questions first, then your test.</p>
         {tiles.length > 0 && (
           <ul className="flex flex-wrap gap-1.5" aria-label="Suggested topics">
             {tiles.slice(0, 4).map((t) => (
