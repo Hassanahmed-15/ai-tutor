@@ -15,6 +15,7 @@ import type { Answers, ExamPlan, ExamResult, PlanOptions, PracticeSource, Style,
 import { defaultAttach } from "@/components/planner/api";
 import { PhoneCapturePanel } from "@/components/upload/PhoneCapturePanel";
 import { SOURCE_MAX } from "@/lib/practice/source";
+import { needsCoverageCheck } from "@/lib/practice/coverage";
 
 /**
  * THE PRACTICE EXAM (docs/practice-exam.md), the front page's Practice mode when NEXT_PUBLIC_PRACTICE_EXAM=on.
@@ -140,6 +141,9 @@ export function PracticeExam({ topic, go, onDone, preset, onReview }: {
   const [materialBusy, setMaterialBusy] = useState<string | null>(null);
   const [materialError, setMaterialError] = useState<string | null>(null);
   const [materialPhone, setMaterialPhone] = useState(false);
+  /** The file is being checked against the topic (lib/practice/coverage.ts), and what was found when it does not cover it. */
+  const [checking, setChecking] = useState(false);
+  const [mismatch, setMismatch] = useState<{ plan: ExamPlan; materialTopic: string } | null>(null);
   const materialFileRef = useRef<HTMLInputElement>(null);
   async function addMaterial(input: File | { documentId: string; name?: string; pageCount?: number; parse?: Record<string, unknown> }, name: string) {
     setMaterialBusy(name);
@@ -273,9 +277,34 @@ export function PracticeExam({ topic, go, onDone, preset, onReview }: {
   }
 
   async function start() {
+    const p = buildPlan();
+    // A file added and a topic it does not cover: the student chooses before anything is written (owner, 2026-12-04:
+    // "The Umayyad Dynasty" from a product pitch deck gave "Only 0 of 6 questions passed the examiner's check").
+    if (needsCoverageCheck(p.topic, p.source)) {
+      setChecking(true);
+      try {
+        const r = await post<{ covers?: boolean; materialTopic?: string }>("/api/practice/coverage", { plan: p });
+        if (r.covers === false) { setMismatch({ plan: p, materialTopic: r.materialTopic || p.source!.title }); return; }
+      } catch { /* the check never stops a test: write it as planned */ } finally { setChecking(false); }
+    }
+    await write(p);
+  }
+
+  /** Questions from the file: its own subject becomes the topic. From the topic: the file is set aside. */
+  function chooseSource(from: "file" | "topic") {
+    if (!mismatch) return;
+    const { plan: p, materialTopic } = mismatch;
+    setMismatch(null);
+    if (from === "file") { void write({ ...p, topic: materialTopic, subtopics: [] }); return; }
+    const { source: _dropped, ...withoutFile } = p;
+    void _dropped;
+    setMaterial(null);
+    void write(withoutFile);
+  }
+
+  async function write(p: ExamPlan) {
     // The test the chat planned has started: its kept chat is done (components/planner/keep.ts).
     if (preset?.fromChat) clearKeptChat();
-    const p = buildPlan();
     setPlan(p);
     setPhase("writing");
     try {
@@ -390,7 +419,7 @@ export function PracticeExam({ topic, go, onDone, preset, onReview }: {
     const rows: Array<{ id: StepId | null; label: string; value: string }> = [
       // The student's own material has its own row (below), with its buttons.
       ...(p.source && !material ? [{ id: null, label: p.source.kind === "course" ? "From your course lesson" : p.source.kind === "document" || preset?.fromChat ? "From your file" : "From your lecture", value: p.source.title }] : []),
-      { id: "level", label: "Exam and level", value: p.level },
+      // No "Exam and level" row (owner, 2026-12-04): the level still comes from the plan / profile, it is just not shown.
       { id: "topics", label: "Topics", value: p.subtopics.length ? p.subtopics.join(", ") : `All of ${topic}` },
       { id: "count", label: "Questions", value: `${p.count} questions · ${answers.difficulty?.[0] ?? "Balanced"} (${p.mix.easy} easy, ${p.mix.medium} medium, ${p.mix.hard} hard)` },
       { id: "styles", label: "Style and time", value: `${p.styles.map((s) => STYLE_LABEL[s].toLowerCase()).join(", ")} · ${p.minutes ? `${p.minutes} minutes` : "untimed"}` },
@@ -467,11 +496,32 @@ export function PracticeExam({ topic, go, onDone, preset, onReview }: {
             <button type="button" onClick={() => { if (preset) { onDone(); return; } setStep("time"); setPhase("plan"); }} className="flex items-center gap-1 rounded-full px-3 py-2 text-[0.8125rem] font-medium text-[var(--hud-text-dim)] transition hover:bg-[var(--hud-surface-2)] hover:text-[var(--hud-text)]">
               <ChevronLeft size={15} aria-hidden /> Back
             </button>
-            <button type="button" disabled={Boolean(materialBusy)} onClick={() => void start()} className="hud-btn-primary rounded-full px-7 py-3 text-[0.95rem] font-semibold disabled:opacity-50" data-start-test="">
-              Start test
+            <button type="button" disabled={Boolean(materialBusy) || checking} onClick={() => void start()} className="hud-btn-primary rounded-full px-7 py-3 text-[0.95rem] font-semibold disabled:opacity-50" data-start-test="">
+              {checking ? "Checking your file…" : "Start test"}
             </button>
           </div>
         </div>
+        {mismatch && (
+          <div className="fixed inset-0 z-50 grid place-items-center bg-[var(--scrim)] px-4" role="dialog" aria-modal="true" aria-labelledby="practice-mismatch-title" data-practice-mismatch="">
+            <div className="w-full max-w-md rounded-[18px] border border-[var(--hud-line)] bg-[var(--hud-surface)] p-5 shadow-[var(--elev-2)]">
+              <h3 id="practice-mismatch-title" className="text-[1.1rem] font-semibold text-[var(--hud-text)]">Your file doesn&apos;t cover {mismatch.plan.topic}</h3>
+              <p className="mt-2 text-[0.875rem] leading-relaxed text-[var(--hud-text-dim)]">
+                &ldquo;{mismatch.plan.source?.title}&rdquo; is about {mismatch.materialTopic}. Write the questions from the file, or from the topic?
+              </p>
+              <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+                <button type="button" autoFocus onClick={() => chooseSource("file")} className="hud-btn-primary flex-1 rounded-full px-4 py-2.5 text-[0.875rem] font-semibold" data-mismatch-file="">
+                  From my file
+                </button>
+                <button type="button" onClick={() => chooseSource("topic")} className="flex-1 rounded-full border border-[var(--hud-line-strong)] px-4 py-2.5 text-[0.875rem] font-semibold text-[var(--hud-text)] transition hover:bg-[var(--hud-surface-2)]" data-mismatch-topic="">
+                  From the topic
+                </button>
+              </div>
+              <button type="button" onClick={() => setMismatch(null)} className="mt-3 w-full text-center text-[0.8125rem] text-[var(--hud-text-faint)] underline-offset-4 hover:text-[var(--hud-text)] hover:underline">
+                Go back and change it
+              </button>
+            </div>
+          </div>
+        )}
         {materialPhone && (
           <PhoneCapturePanel
             onClose={() => setMaterialPhone(false)}
@@ -515,7 +565,7 @@ export function PracticeExam({ topic, go, onDone, preset, onReview }: {
         <h2 className="font-display text-[1.9rem] leading-tight text-[var(--hud-text)]">That didn&apos;t work</h2>
         <p role="alert" className="mt-3 text-[1rem] text-[var(--hud-text-dim)]">{error?.text ?? "Something went wrong."}</p>
         <div className="mt-8 flex flex-wrap gap-3">
-          <button type="button" onClick={() => { if (error?.back === "test" && exam) setPhase("test"); else void start(); }} className="hud-btn-primary rounded-full px-6 py-2.5 text-[0.9rem] font-semibold" data-practice-retry="">
+          <button type="button" onClick={() => { if (error?.back === "test" && exam) setPhase("test"); else if (plan) void write(plan); else void start(); }} className="hud-btn-primary rounded-full px-6 py-2.5 text-[0.9rem] font-semibold" data-practice-retry="">
             {error?.back === "test" ? "Back to the test" : "Try again"}
           </button>
           {error?.back === "summary" && (
