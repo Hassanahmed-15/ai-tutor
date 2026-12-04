@@ -6,7 +6,7 @@ import { canvasSentences } from "./plan";
 import { checkCardIssues, OPTION_MAX } from "./quizLint";
 import type { CanvasBoardSpec, CanvasPlanBeat, QuizInteraction } from "./types";
 import { validateInteraction } from "./validate";
-import { boardElements, codeBoardText, lineReferenceIssues, orderCard, tapParts } from "./cardKinds";
+import { boardElements, codeBoardText, lineReferenceIssues } from "./cardKinds";
 import { checkExplanations } from "./explanationCheck";
 
 /**
@@ -40,12 +40,6 @@ const WRITE_PROMPT = `You write ONE multiple-choice check question for the end o
 - "evidence": the numbers of the narration sentences that prove the correct answer.
 - "hint": a nudge Aria says if the student asks — what to look at or think about, NEVER the answer or a word that gives it away; "target": the id of the board element the pen points at while she says it (from the list of board elements), or "" for none.`;
 
-const TAP_PROMPT = `You write ONE "tap the board" check question for the end of one board of a school lesson: the student answers by tapping ONE part of the board's diagram. Return JSON only: {"question": string, "options": [{"target": string, "correct": boolean, "feedback": string}], "evidence": [sentence numbers], "hint": {"text": string, "target": string}}.
-- The question asks for a part by what it DOES or where something HAPPENS, as taught in the narration ("Tap where the substrate binds", "Tap the part that carries blood away from the heart") — never by its name, and never with a word of its name in it.
-- "options": 3 or 4 of the listed parts (ids exactly as given), exactly ONE correct; the others are parts a confused student would really tap.
-- "feedback": 1–2 sentences Aria says when that part is tapped. For a wrong part: what that part actually is or does, and what to look for instead (without naming the right one). For the right part: one short sentence of why.
-- "evidence": the numbers of the narration sentences that teach the answer.
-- "hint": a nudge (what to think about), never the answer; "target": "" or a board element id that does not give the answer away.`;
 
 const VERIFY_PROMPT = `You are checking a multiple-choice question for a school lesson before a student sees it. You are given the lesson narration and the question with lettered options. Using ONLY the narration and standard knowledge at this level, answer it yourself. Return JSON only: {"answer": "A" | "B" | "C" | "D", "otherDefensible": [letters of any other option a careful student could defend as correct], "ambiguous": boolean, "answerable": boolean (the narration teaches what is needed), "problem": string (empty when the question is sound)}.`;
 
@@ -85,53 +79,14 @@ function replayFor(spec: CanvasBoardSpec, sentences: string[], evidence: unknown
   return { text: sentences[s], ...(el ? { target: el.id } : {}) };
 }
 
-/** The card for a board: put its steps in order, tap its diagram, or choose an answer. */
+/**
+ * The card for a board: ALWAYS a multiple-choice question (owner, 2026-12-04: "remove this sort of question where the
+ * user has to answer on the image — questions should be just MCQ based"). "Tap the part on the board" and "put the steps
+ * in order" cards are no longer written; old lectures that have them show them as choices or not at all
+ * (components/LessonPlayer.tsx canvasPanelsOf).
+ */
 export async function writeCheckCard(openai: OpenAI, beat: Pick<CanvasPlanBeat, "title" | "script">, spec: CanvasBoardSpec, context: { level?: string; teachingHints?: string[]; typed?: boolean } = {}): Promise<CheckCardResult> {
-  const ordered = orderCard(spec, beat.script);
-  if (ordered) return { card: ordered, costUsd: 0, log: "order card built from the board's steps" };
-  if (tapParts(spec).length >= 3) {
-    const tap = await writeTapCard(openai, beat, spec, context).catch(() => null);
-    if (tap?.card) return tap;
-    const choice = await writeChoiceCard(openai, beat, spec, context);
-    return { ...choice, costUsd: choice.costUsd + (tap?.costUsd ?? 0) };
-  }
   return writeChoiceCard(openai, beat, spec, context);
-}
-
-/** A "tap the board" card: the part's name hidden, asked by what it does, verified like any card. */
-async function writeTapCard(openai: OpenAI, beat: Pick<CanvasPlanBeat, "title" | "script">, spec: CanvasBoardSpec, context: { level?: string }): Promise<CheckCardResult> {
-  const sentences = canvasSentences(beat.script);
-  const narration = sentences.map((s, i) => `[${i}] ${s}`).join("\n");
-  const parts = tapParts(spec);
-  const byId = new Map(parts.map((p) => [p.id, p]));
-  const elements = boardElements(spec);
-  let costUsd = 0;
-  let issues: string[] = [];
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    const user = [`Board: ${beat.title}`, context.level ? `Level: ${context.level}` : "", `Parts of the diagram (id: name): ${parts.map((p) => `${p.id}: ${p.name}`).join("; ")}`, `Board elements for the hint: ${elements.map((e) => `${e.id} ("${e.name}")`).join(", ")}`, `Narration:\n${narration}`, issues.length ? `Your previous card was rejected: ${issues.join("; ")}.` : ""].filter(Boolean).join("\n\n");
-    const written = await bounded(jsonCall(openai, CARD_MODEL, TAP_PROMPT, user, 1200), 25_000, `tap card ${beat.title}`);
-    costUsd += written.costUsd;
-    const raw = written.json as { question?: unknown; options?: Array<{ target?: unknown; correct?: unknown; feedback?: unknown }>; evidence?: unknown; hint?: { text?: unknown; target?: unknown } };
-    const options = (raw.options ?? []).filter((o) => typeof o.target === "string" && byId.has(o.target)).map((o) => ({ text: byId.get(o.target as string)!.name, target: o.target as string, correct: o.correct === true, feedback: typeof o.feedback === "string" ? o.feedback.replace(/^\s*(aria|feedback)\s*:\s*/i, "") : "" }));
-    const card = validateInteraction({ kind: "quiz", mode: "tap", question: raw.question, options, hint: raw.hint }) as QuizInteraction | undefined;
-    if (!card || card.kind !== "quiz" || card.mode !== "tap") { issues = ["give 3 or 4 options, each a listed part id, exactly one correct, each with feedback"]; continue; }
-    const right = card.options.find((o) => o.correct)!;
-    // The question may not name the part it asks for.
-    const nameWords = right.text.toLowerCase().match(/[a-z]{4,}/g) ?? [];
-    if (nameWords.some((w) => card.question.toLowerCase().includes(w))) { issues = [`the question names the answer ("${right.text}"): ask by what it does`]; continue; }
-    // The same independent check as every card: the verifier must pick the same part.
-    const letters = "ABCD";
-    const asked = `Narration:\n${narration}\n\nQuestion: ${card.question}\n${card.options.map((o, k) => `${letters[k]}. ${o.text}`).join("\n")}`;
-    const [verified, feedback] = await Promise.all([bounded(jsonCall(openai, CARD_MODEL, VERIFY_PROMPT, asked, 800), 20_000, `verify tap ${beat.title}`), feedbackChecked(openai, narration, card)]);
-    costUsd += verified.costUsd + feedback.costUsd;
-    const v = verified.json as { answer?: string; otherDefensible?: unknown[]; ambiguous?: boolean };
-    const chosen = letters.indexOf(String(v.answer ?? "").trim().toUpperCase().charAt(0));
-    if (card.options[chosen] !== right || (Array.isArray(v.otherDefensible) && v.otherDefensible.length) || v.ambiguous) { issues = ["an independent check did not pick the same single part — make the question point to exactly one part"]; continue; }
-    if (feedback.problem) { issues = [feedback.problem]; continue; }
-    const hint = card.hint && card.hint.target === right.target ? { text: card.hint.text } : card.hint;
-    return { card: { ...feedback.card, ...(hint ? { hint } : {}), replay: replayFor(spec, sentences, raw.evidence), check: true }, costUsd, log: `tap card verified (attempt ${attempt})` };
-  }
-  return { card: null, costUsd, log: `no tap card — ${issues.join("; ").slice(0, 200)}` };
 }
 
 async function writeChoiceCard(openai: OpenAI, beat: Pick<CanvasPlanBeat, "title" | "script">, spec: CanvasBoardSpec, context: { level?: string; teachingHints?: string[]; typed?: boolean } = {}): Promise<CheckCardResult> {

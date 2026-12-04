@@ -5558,7 +5558,12 @@ function canvasPanelsOf(beats: Beat[]): CanvasPanelInput[] {
     // finishes the board, never mid-sentence.
     const { interaction, ...rest } = op.spec;
     // No "Draw it" task either (owner, 2026-10-17): a lecture made before shows none and holds for none.
-    const spec: CanvasBoardSpec = interaction && interaction.kind !== "draw" && (interaction.kind !== "quiz" || interaction.check) ? { ...rest, interaction } : rest;
+    // ONLY MULTIPLE CHOICE (owner, 2026-12-04: "remove questions where the user has to answer on the image"): a saved
+    // "tap the part on the board" card is asked as plain choices (its options carry the parts' names); a "put the steps
+    // in order" card is not shown.
+    const asked = interaction && interaction.kind === "quiz" && interaction.mode === "tap" ? { ...interaction, mode: "choice" as const } : interaction;
+    const kept = asked && asked.kind === "quiz" && asked.mode === "order" ? undefined : asked;
+    const spec: CanvasBoardSpec = kept && kept.kind !== "draw" && (kept.kind !== "quiz" || kept.check) ? { ...rest, interaction: kept } : rest;
     return [{ key: b.id, spec }];
   }));
 }

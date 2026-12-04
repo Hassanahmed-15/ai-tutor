@@ -344,7 +344,7 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
                   autoFocus
                   className="min-h-0 w-full flex-1 resize-none bg-transparent text-[1.0625rem] font-medium leading-relaxed text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none"
                 />
-                <div className="flex items-center gap-2">
+                <div className="home-tools flex items-center gap-2">
                   {/* Lesson or Practice questions: what the box does with what is typed. */}
                   {user && (
                     // A sliding switch (owner 2026-11-27): the violet thumb glides under the chosen side.
