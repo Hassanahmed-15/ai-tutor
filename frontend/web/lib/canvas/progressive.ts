@@ -76,6 +76,10 @@ import { checkCardBoards, tasksGiveWay } from "./checkCardPlan";
 import { DIVE_PROMPT, diveCandidate, parseDives, withDives } from "./cardDives";
 import { isLadder, ladderBoardBudget } from "./conceptLadder";
 import { teacherStyleLine } from "../teachers";
+import { traceVoiceGap, unsaidTraceKeys } from "./traceAgreement";
+
+/** Boards whose unsaid traced keys were already sent to the script repair: once per board, whatever rewrite rounds follow. */
+const traceVoiceTried = new WeakSet<CanvasPlanBeat>();
 
 /**
  * THE LESSON CANVAS INSIDE THE PROGRESSIVE WORKER (lib/progressiveLectureWorker.ts).
@@ -625,6 +629,26 @@ export async function writeCanvasBoard(args: {
     const t0 = Date.now();
     polishCost += await polishBoards(client(), args.topic, plan, [beat], { grade, course: args.document, factCheck }).catch((error: Error) => { console.warn(`[canvas] ${beat.id}: wording checks skipped — ${error.message}`); return 0; });
     console.log(`[timing] kind=board-polish session=${sessionId} ms=${Date.now() - t0} board=${index}`);
+  }
+  // A KEY THE BOARD TRACES IS A KEY ARIA SAYS (lib/canvas/traceAgreement.ts; hashing lecture, 2026-12-05: the notes
+  // wrote "49: 9 → 0" and the narration never named 49). Checked free before the board is drawn; a board that
+  // fails gets its script and notes rewritten once by the coverage repair (one small call), kept only if it fixes it.
+  // The board writer cannot change the narration, so this is the one place it can be put right.
+  // A CS PDF used as a reference counts (the hashing lecture was one); a strict PDF's words are never touched.
+  if (typed && (!args.document || args.referenceCs) && !args.strictSource && (beat.stage === "structure" || beat.stage === "code") && domainIsCs(domain, args.topic) && !traceVoiceTried.has(beat) && !args.hurry?.() && process.env.CANVAS_TRACE_VOICE !== "off") {
+    const unsaid = unsaidTraceKeys(beat.boardNotes ?? [], beat.script);
+    if (unsaid.length) {
+      traceVoiceTried.add(beat);
+      const repaired = await repairBoardScripts(client(), [beat], [traceVoiceGap(beat.id, unsaid)]).catch(() => null);
+      polishCost += repaired?.costUsd ?? 0;
+      const fixed = repaired?.count ? repaired.beats[0] : null;
+      // Kept only when the keys are now said and the new notes trace no other unsaid key (notes dropped do not count as a fix).
+      if (fixed?.boardNotes?.length && !unsaidTraceKeys(beat.boardNotes ?? [], fixed.script).length && !unsaidTraceKeys(fixed.boardNotes, fixed.script).length) {
+        beat.script = fixed.script;
+        beat.boardNotes = fixed.boardNotes;
+        console.log(`[canvas] ${beat.id}: narration now says the traced key(s) ${unsaid.map((u) => u.key).join(", ")} its notes wrote`);
+      } else console.warn(`[canvas] ${beat.id}: traced key(s) ${unsaid.map((u) => u.key).join(", ")} still unsaid — the repair did not fix it`);
+    }
   }
   // A COURSE BOARD'S VOICE IS MADE WHILE THE BOARD IS DRAWN: it needs only the words, and it used to wait for
   // the picture and then hold the board up. Clips are kept by their exact text, so a sentence changed later is simply made again.

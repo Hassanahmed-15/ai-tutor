@@ -39,6 +39,7 @@ import {
   reconcileLevel,
   withoutPlacedParts,
 } from "./worksheet";
+import { REPHRASE_MS, polishedSummary, type RephraseFn } from "./summaryWording";
 import { CHIP_ABOUTS, type CardItem, type Attachment, type ChipAbout, type MustHave, type PlannerMode, type PlannerOption, type PlannerSlots, type PlannerTurnRequest, type PlannerTurnResponse, type PlannerUi, type TeacherKey } from "./types";
 
 /* ── the model seam ─────────────────────────────────────────────────────────────────────────────────────── */
@@ -65,7 +66,11 @@ export type CardSources = {
   intent(input: { topic: string; request: string; exchanges: Array<{ question: string; answer: string }> }): Promise<{ brief: Record<string, unknown> | null; costUsd: number }>;
   practice(input: { topic: string; level?: string }): Promise<{ options: PlanOptions; costUsd: number }>;
 };
-export type AgentDeps = { complete: Complete; topicParts?: TopicPartsFn; readExample?: ReadExampleFn; cardSources?: CardSources; now?: () => number };
+/**
+ * `rephrase` (lib/planner/summaryWording.ts): one small call that rewords the student's own phrases in the ready
+ * card's line. Absent (tests, old servers), or failed: the line keeps the student's words.
+ */
+export type AgentDeps = { complete: Complete; topicParts?: TopicPartsFn; readExample?: ReadExampleFn; cardSources?: CardSources; rephrase?: RephraseFn; now?: () => number };
 export type TurnContext = {
   learnerCard?: StudentCard | null;
   rememberedTeacher?: string | null;
@@ -434,7 +439,25 @@ function userTurn(message: PlannerTurnRequest["message"], attachments: Attachmen
   ].filter(Boolean).join("\n") || "(no message)";
 }
 
+/** The plan the ready card's line was written from (planTurn's readyNow), so it can be reworded after the turn. */
+type ReadyFrom = { slots?: PlannerSlots; attachments?: Attachment[] };
+
 export async function runPlannerTurn(raw: PlannerTurnRequest, deps: AgentDeps, ctx: TurnContext = {}): Promise<PlannerTurnResponse> {
+  const ready: ReadyFrom = {};
+  const out = await planTurn(raw, deps, ctx, ready);
+  if (out.ui?.kind !== "ready" || !deps.rephrase || !ready.slots) return out;
+  // The ready card's line in clear words (lib/planner/summaryWording.ts): its student-worded phrases only, and only
+  // with time left in the turn. The slots the lesson is built from are returned unchanged.
+  const now = deps.now ?? Date.now;
+  if (ctx.deadline !== undefined && now() > ctx.deadline - REPHRASE_MS) return out;
+  const attachments = ready.attachments ?? [];
+  if (planSummary(ready.slots, attachments) !== out.ui.summary) return out;
+  const polished = await polishedSummary(ready.slots, attachments, deps.rephrase);
+  if (!polished.rewritten && !polished.costUsd) return out;
+  return { ...out, ui: { kind: "ready", summary: polished.summary }, costUsd: Math.round((out.costUsd + polished.costUsd) * 1e6) / 1e6 };
+}
+
+async function planTurn(raw: PlannerTurnRequest, deps: AgentDeps, ctx: TurnContext, ready: ReadyFrom): Promise<PlannerTurnResponse> {
   const now = deps.now ?? Date.now;
   const req = sanitizeTurnRequest(raw);
   let attachments = req.attachments;
@@ -496,7 +519,11 @@ export async function runPlannerTurn(raw: PlannerTurnRequest, deps: AgentDeps, c
     ...(attachmentsChanged ? { attachments } : {}),
     };
   };
-  const readyNow = (reply: string) => finish(reply, { kind: "ready", summary: planSummary(slots, attachments) });
+  const readyNow = (reply: string) => {
+    ready.slots = slots;
+    ready.attachments = attachments;
+    return finish(reply, { kind: "ready", summary: planSummary(slots, attachments) });
+  };
   const startNow = async (reply: string) => {
     slots = defaultsFor(slots, { ...defaultsCtx, attachments });
     await readExamples();

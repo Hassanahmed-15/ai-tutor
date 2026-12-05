@@ -20,6 +20,7 @@ import { curriculumDocumentOf, referenceDocumentOf } from "@/lib/canvas/lessonRe
 import { cleanVoiceKey } from "@/lib/voices";
 import { documentSections } from "@/lib/canvas/documentContext";
 import { emphasisedParts, sanitizeTeachingChoices, teachingSettings } from "@/lib/teachingQuestions";
+import { cleanEmphasis, emphasisApplies, emphasisedSubtopics } from "@/lib/pdfEmphasis";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -62,6 +63,17 @@ export async function POST(request: Request) {
   if (outline && taught.focus?.length) {
     const stressed = emphasisedParts(outline.subtopics.map((s) => s.title), taught.focus);
     outline.subtopics = outline.subtopics.map((s, i) => (stressed.has(i) && s.status && s.status !== "new" ? { ...s, status: "new" as const } : s));
+  }
+  /*
+   * What a chat plan asked a REFERENCE PDF lecture to stress (lib/pdfEmphasis.ts), matched on each part's title AND
+   * caption (the outline planner names the emphasised part in one of them): those parts get the boards of a new
+   * part too. Only for a reference source taught whole or on pages; absent, nothing here runs.
+   */
+  const emphasis = emphasisApplies(sanitizeSourceScope(body.sourceScope)) ? cleanEmphasis(body.emphasis) : [];
+  if (outline && emphasis.length) {
+    const stressed = emphasisedSubtopics(outline.subtopics, emphasis);
+    outline.subtopics = outline.subtopics.map((s, i) => (stressed.has(i) && s.status && s.status !== "new" ? { ...s, status: "new" as const } : s));
+    console.log(`[progressive] emphasis ${JSON.stringify(emphasis)}: parts ${[...stressed].map((i) => i + 1).join(", ") || "none"} of ${outline.subtopics.length} stressed`);
   }
   const input: ProgressiveLectureInput = {
     topic,

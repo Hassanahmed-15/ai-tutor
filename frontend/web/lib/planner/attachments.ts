@@ -19,7 +19,9 @@ export function sectionsOf(sourceDocument: unknown): string[] {
   for (const b of blocks.slice().sort((a, c) => (Number(a.sourceOrder) || 0) - (Number(c.sourceOrder) || 0))) {
     const h = flat(b.heading, 120);
     const k = h.toLowerCase();
-    if (!h || /^\(?untitled/i.test(h) || seen.has(k)) continue;
+    // "Page 1", "Page 2 of 3": a page with no heading of its own, not a part to teach (test run 2026-12-05: offered as
+    // "what do you already know?" chips, and the plan read "knows Page 1").
+    if (!h || /^\(?untitled/i.test(h) || /^(page|p\.?)\s*\d+(\s*(of|\/)\s*\d+)?$/i.test(h) || seen.has(k)) continue;
     seen.add(k);
     out.push(h);
     if (out.length >= 24) break;

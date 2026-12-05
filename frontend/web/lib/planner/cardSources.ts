@@ -4,6 +4,7 @@ import type { IntakePart } from "@/lib/intake";
 import type { TeachingQuestion } from "@/lib/teachingQuestions";
 import type { StudentCard } from "@/lib/studentCard";
 import { topicPartsFor } from "./server";
+import { postToSelf, selfTargets } from "./selfCall";
 import type { CardSources } from "./agent";
 
 /**
@@ -14,31 +15,14 @@ import type { CardSources } from "./agent";
  *   - how to teach it — mode "teaching";
  *   - a practice test's levels, topics and suggestion — lib/practice/generate.ts planOptions.
  * The plan-lesson modes are called over HTTP on this same server with the student's own cookie, so their prompts,
- * models, profile reading and spend logging are exactly the card's.
+ * models, profile reading and spend logging are exactly the card's. In production they go to the server's own address
+ * (not out through the public one and back), with one retry and the public origin as the fallback (lib/planner/selfCall.ts).
  */
-const CALL_MS = 25_000;
-
 export function cardSourcesFor(opts: { origin: string; cookie: string | null; spendTag: string | null; card: StudentCard | null; learner?: unknown }): CardSources {
-  const planLesson = async (body: Record<string, unknown>): Promise<Record<string, unknown> | null> => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), CALL_MS);
-    try {
-      const res = await fetch(`${opts.origin}/api/plan-lesson`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...(opts.cookie ? { cookie: opts.cookie } : {}), ...(opts.spendTag ? { "x-aria-spend": opts.spendTag } : {}) },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-        cache: "no-store",
-      });
-      const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-      return res.ok ? data : null;
-    } catch (err) {
-      console.warn(`[planner] plan-lesson ${String(body.mode)} failed:`, err instanceof Error ? err.message.slice(0, 200) : err);
-      return null;
-    } finally {
-      clearTimeout(timer);
-    }
-  };
+  const targets = selfTargets(opts.origin);
+  const headers: Record<string, string> = { ...(opts.cookie ? { cookie: opts.cookie } : {}), ...(opts.spendTag ? { "x-aria-spend": opts.spendTag } : {}) };
+  const planLesson = (body: Record<string, unknown>): Promise<Record<string, unknown> | null> =>
+    postToSelf({ label: `plan-lesson ${String(body.mode)}`, path: "/api/plan-lesson", targets, body, headers });
   const cost = (d: Record<string, unknown> | null) => (typeof d?.costUsd === "number" ? d.costUsd : 0);
   const learnerField = opts.learner && typeof opts.learner === "object" ? { learnerBasics: opts.learner } : {};
   const parts = topicPartsFor(opts.card);

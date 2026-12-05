@@ -196,13 +196,13 @@ test("handoff: the practice exam plan, with the example as its source", () => {
 
 test("an upload's parse becomes an attachment: title, headings once, excerpt capped", () => {
   const parse = fullParseOf({
-    sourceDocument: { lesson: { title: "Doc" }, contentBlocks: [{ heading: "B", sourceOrder: 2, text: "b" }, { heading: "A", sourceOrder: 1, text: "a" }, { heading: "A", sourceOrder: 3 }, { heading: "(untitled section)", sourceOrder: 4 }] },
+    sourceDocument: { lesson: { title: "Doc" }, contentBlocks: [{ heading: "B", sourceOrder: 2, text: "b" }, { heading: "A", sourceOrder: 1, text: "a" }, { heading: "A", sourceOrder: 3 }, { heading: "(untitled section)", sourceOrder: 4 }, { heading: "Page 1", sourceOrder: 5 }, { heading: "page 2 of 3", sourceOrder: 6 }, { heading: "Page 3: Probing", sourceOrder: 7 }] },
     documentId: "doc-1",
     fullDocumentText: "x".repeat(5000),
     pageCount: 3,
   });
   assert.equal(parse.title, "Doc");
-  assert.deepEqual(sectionsOf(parse.sourceDocument), ["A", "B"]);
+  assert.deepEqual(sectionsOf(parse.sourceDocument), ["A", "B", "Page 3: Probing"]);
   const a = attachmentFromParse(parse, { id: "z1", kind: "pdf", name: "doc.pdf", purpose: "teach-from" });
   assert.equal(a.documentId, "doc-1");
   assert.equal(a.pageCount, 3);

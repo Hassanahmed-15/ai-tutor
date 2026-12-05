@@ -8,6 +8,7 @@ import { withSpendScope } from "@/lib/spend/scope";
 import { runPlannerTurn, sanitizeTurnRequest } from "@/lib/planner/agent";
 import { getAttachment, plannerDeps } from "@/lib/planner/server";
 import { cardSourcesFor } from "@/lib/planner/cardSources";
+import { openAiRephrase } from "@/lib/planner/summaryModel";
 import { TEACHER_KEYS } from "@/lib/planner/worksheet";
 import type { Attachment, TeacherKey } from "@/lib/planner/types";
 
@@ -74,7 +75,10 @@ export async function POST(req: Request) {
       runPlannerTurn(body, {
         ...plannerDeps(caller.userId, card),
         // The old card's question writers, called on this server with the student's own sign-in (lib/planner/cardSources.ts).
+        // In production they are reached at the server's own address first (lib/planner/selfCall.ts); this origin is the fallback.
         cardSources: cardSourcesFor({ origin: new URL(req.url).origin, cookie: req.headers.get("cookie"), spendTag: req.headers.get("x-aria-spend")?.slice(0, 80) ?? null, card, learner: body.learner }),
+        // The ready card's line in clear words: one small call on the student's own phrases (lib/planner/summaryWording.ts).
+        rephrase: openAiRephrase(),
       }, {
         learnerCard: card,
         rememberedTeacher: body.rememberedTeacher ?? null,

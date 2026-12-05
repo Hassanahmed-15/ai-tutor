@@ -51,6 +51,7 @@ import { mathifyBoard } from "./mathNotes";
 /** A LaTeX string KaTeX can typeset (a note that cannot stays as text). */
 const rendersAsTex = (tex: string): boolean => { try { katex.renderToString(tex, { throwOnError: true }); return true; } catch { return false; } };
 import { modPowProblem } from "./csLessons";
+import { traceGate } from "./traceAgreement";
 import { anchorTraceNotes, claimedLinksProblem, continuedCodeProblem, crowdedStepsProblem, csPictureRule, removeCutNodes, retargetLineReferences, exampleProblem, hardcodedResultProblem, isCodeNote, isTypedDsaTopic, isTypedOsTopic, parentForestProblem, placeholderProblem, pointerNameProblem, protocolStartProblem, repairFromExample, structureChangeProblem, syncProblem, type EarlierStructure } from "./csLessons";
 import { dropBrokenRows, equationProblem, normalizeMath, orderNotesAsSaid, repeatsWorking, revealNotesWhenSaid, tidyNotes, withResultNotes } from "./equationCheck";
 import { MATHS_CHECK_MODEL, mathsCheck, mathsFixes, patchNarration, type ExaminerSubject, type MathsProblem } from "./mathsCheck";
@@ -516,6 +517,8 @@ export async function generateSpec(openai: OpenAI, topic: string, plan: CanvasPl
   // The maths examiner (lib/canvas/mathsCheck.ts): at most two reads of a board — the first, and the
   // rewrite it asked for.
   let mathsChecks = 0;
+  // An array trace whose drawing disagrees with its notes or narration (lib/canvas/traceAgreement.ts) is sent back ONCE.
+  let traceSentBack = false;
   // The last board that passed every code gate and the review, with the examiner's faults on it: shipped
   // rather than replaced by a free-hand sketch or a plain board when its rewrite runs out of time — a
   // Venn figure missing one count became a wrong sketch that way (maths benchmark R5).
@@ -1047,6 +1050,13 @@ export async function generateSpec(openai: OpenAI, topic: string, plan: CanvasPl
         const st = spec.stage;
         const steps = st.kind === "code" || st.kind === "structure" ? st.steps : null;
         const sentences = canvasSentences(beat.script);
+        // ONE TRACE ON THE BOARD (hashing lecture, 2026-12-05: "49: 9 → 0" written, never drawn or said; 69 passed an
+        // empty cell and was never put in cell 3). Free: only what the writer's ops can fix is sent back, once;
+        // what Aria says or when a note goes up is logged (lib/canvas/traceAgreement.ts).
+        const traced = steps ? traceGate(spec, beat.script) : null;
+        if (traced?.logged.length) console.warn(`[canvas] board ${beat.id}: trace disagrees with the narration — ${traced.logged.join(" | ").slice(0, 500)}`);
+        if (traced?.sendBack && traceSentBack) console.warn(`[canvas] board ${beat.id}: trace still disagrees after its one rewrite — ${traced.sendBack.slice(0, 400)}`);
+        const trace = traceSentBack ? null : traced;
         const serious = (steps && panelHere(st.kind) ? placeholderProblem(steps) : null)
           // A reference PDF's code is the document's own listing: it is not judged as code the writer chose.
           ?? (st.kind === "code" && !opts.documentCode ? continuedCodeProblem(st.lines, opts.continueCode) ?? hardcodedResultProblem(st.lines) : null)
@@ -1054,7 +1064,9 @@ export async function generateSpec(openai: OpenAI, topic: string, plan: CanvasPl
           ?? (drawnStructure ? claimedLinksProblem(drawnStructure, sentences) : null)
           ?? (steps && st.kind === "code" ? crowdedStepsProblem(steps) : null)
           // "a^b mod n = r" is computed: a wrong value teaches wrongly (lib/canvas/csLessons.ts).
-          ?? modPowProblem([...spec.notes.map((n) => n.text), beat.script]);
+          ?? modPowProblem([...spec.notes.map((n) => n.text), beat.script])
+          ?? trace?.sendBack ?? null;
+        if (serious && serious === trace?.sendBack) traceSentBack = true;
         const problem = serious ?? (hurried ? null
           : (drawnStructure && opts.earlier?.length ? exampleProblem(drawnStructure, opts.earlier, beat.script) : null)
           ?? (drawnStructure && steps ? parentForestProblem(topic, drawnStructure, steps) ?? protocolStartProblem(topic, drawnStructure, steps) : null)

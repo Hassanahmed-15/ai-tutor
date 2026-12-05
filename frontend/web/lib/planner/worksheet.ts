@@ -413,10 +413,31 @@ function listWords(items: string[]): string {
   return items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
-/** The plan strip as one line: every settled slot, in the order a student reads a plan. */
-export function planSummary(slots: PlannerSlots, attachments: Attachment[] = []): string {
+/**
+ * The bits of the plan strip in the STUDENT'S OWN WORDS: the topic, each focus item, and a question asked of a file.
+ * Everything else in the strip (level, goal words, teacher, "with notes.pdf as a reference"…) is code's own wording.
+ * lib/planner/summaryWording.ts has these reworded for the strip only; the plan itself keeps the student's words.
+ */
+export type SummaryPhrases = { topic?: string; focus?: string[]; question?: string };
+
+export function summaryPhrases(slots: PlannerSlots): SummaryPhrases {
+  const out: SummaryPhrases = {};
+  if (slots.topic?.trim()) out.topic = slots.topic;
+  if (slots.focus?.length) out.focus = [...slots.focus];
+  const scope = slots.source?.scope;
+  if (scope?.kind === "question" && scope.text.trim()) out.question = scope.text;
+  return out;
+}
+
+/**
+ * The plan strip as one line: every settled slot, in the order a student reads a plan. `words` puts reworded student
+ * phrases in their places (summaryPhrases' keys; a focus list of another length is ignored); code's words never change.
+ */
+export function planSummary(slots: PlannerSlots, attachments: Attachment[] = [], words: SummaryPhrases = {}): string {
   const bits: string[] = [];
-  if (slots.topic) bits.push(slots.topic);
+  const topic = slots.topic ? words.topic || slots.topic : "";
+  const focus = slots.focus?.length && words.focus?.length === slots.focus.length ? words.focus : slots.focus;
+  if (topic) bits.push(topic);
   const who = [slots.exam, slots.level && slots.level !== slots.exam ? slots.level : ""].filter(Boolean).join(", ");
   if (who) bits.push(who);
   if (slots.goal) bits.push(GOAL_WORDS[slots.goal]);
@@ -440,11 +461,11 @@ export function planSummary(slots: PlannerSlots, attachments: Attachment[] = [])
     if (slots.style) bits.push(`${slots.style} examples`);
     if (slots.code) bits.push(slots.code === "none" ? "no code" : `code in ${slots.code}`);
   }
-  if (slots.focus?.length) bits.push(`focus: ${slots.focus.join(", ")}`);
+  if (focus?.length) bits.push(`focus: ${focus.join(", ")}`);
   if (slots.source) {
     const a = attachments.find((x) => x.id === slots.source!.attachmentId);
     const scope = slots.source.scope;
-    const where = !scope ? "" : scope.kind === "whole" ? "the whole of it" : scope.kind === "question" ? `just: ${scope.text}` : `pages ${scope.pages.join(", ")}`;
+    const where = !scope ? "" : scope.kind === "whole" ? "the whole of it" : scope.kind === "question" ? `just: ${words.question || scope.text}` : `pages ${scope.pages.join(", ")}`;
     const how = slots.mode === "practice" ? "testing on" : slots.source.fidelity === "strict" ? "strictly from" : slots.source.fidelity === "reference" ? "with" : "from";
     // A reference plan says so (QA 2026-11-29): "with notes.pdf as a reference".
     const tail = slots.mode !== "practice" && slots.source.fidelity === "reference" ? "as a reference" : "";

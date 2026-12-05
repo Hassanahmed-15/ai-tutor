@@ -96,6 +96,7 @@ import { documentSections } from "@/lib/canvas/documentContext";
 import { mergeSourceDocuments } from "@/lib/mergeSourceDocuments";
 import { readStreamedPages } from "@/lib/streamedPages";
 import { emptySourceScope, type PdfFidelity, type SourceScope } from "@/lib/sourceScope";
+import { emphasisField, emphasisFromChatPlan } from "@/lib/pdfEmphasis";
 import { ingestYouTubeVideo, type VideoIngestProgress } from "@/lib/youtube/ingestVideo";
 import { isVideoSource, videoTranscriptFromDocument } from "@/lib/youtube/videoSource";
 import { isStrictScope, lectureSourceText } from "@/lib/strictSourceAnswers";
@@ -214,6 +215,8 @@ type LecturePayload = {
   /** Whether the lecture must stay strictly inside the uploaded material or may use it as a
    *  springboard — see lib/sourceScope.ts. Absent for a topic with no upload. */
   sourceScope?: SourceScope;
+  /** What a chat plan asked a reference PDF lecture to stress (lib/pdfEmphasis.ts); absent otherwise. */
+  emphasis?: string[];
   learnerProfile: LearnerProfileSnapshot;
   /** "What Aria thinks about this student" from earlier lessons — see personaField(). */
   learnerPersona?: string;
@@ -366,6 +369,12 @@ type BuildCost =
   const [intentQuestion, setIntentQuestion] = useState<IntentQuestion | null>(null);
   const intentExchangesRef = useRef<{ question: string; answer: string }[]>([]);
   const briefRef = useRef<LessonBrief | null>(null);
+  /**
+   * What a chat plan asked a REFERENCE PDF lecture to stress (lib/pdfEmphasis.ts): its outline gives these parts
+   * about two-thirds of the boards. Set only by applyChatPlan for an attached file taught whole or on pages; empty
+   * otherwise, and then no request carries it.
+   */
+  const emphasisRef = useRef<string[]>([]);
   const researchRef = useRef<SourcePack | null>(null);
   const [initialPlanningQuestions, setInitialPlanningQuestions] = useState<ScopingQuestion[]>([]);
   const [planningAnswers, setPlanningAnswers] = useState<Array<{ question: string; label: string; instruction: string; focus?: string | null; fidelity?: PdfFidelity; depthLevel?: DepthLevel }>>([]);
@@ -2224,6 +2233,7 @@ type BuildCost =
     setIntentQuestion(null);
     intentExchangesRef.current = [];
     briefRef.current = null;
+    emphasisRef.current = [];
     researchRef.current = null;
     setInitialPlanningQuestions([]);
     setPlanningAnswers([]);
@@ -2401,6 +2411,8 @@ type BuildCost =
       // Absent (fidelity stays at its "reference" default) for a topic with no upload — the
       // server treats a missing/no-op scope exactly like today's unlabeled behavior.
       ...(sourceDocument ? { sourceScope: sourceScopeRef.current } : {}),
+      // What a chat plan asked a reference PDF to stress (lib/pdfEmphasis.ts): absent unless reference, whole or pages.
+      ...(sourceDocument ? emphasisField(sourceScopeRef.current, emphasisRef.current) : {}),
       // What the student wants (lib/lessonIntent.ts), and — for a typed topic in the normal mode —
       // read up on it first and plan from what was found (lib/webResearch.ts).
       ...(briefRef.current ? { brief: briefRef.current } : {}),
@@ -3121,6 +3133,10 @@ type BuildCost =
     // card handed them on; what the chat itself learned fills the rest.
     briefRef.current = slots.card?.brief ? { ...toBrief(slots), ...sanitizeBrief(slots.card.brief) } : toBrief(slots);
     teachingChoicesRef.current = cardTeachingChoices(slots.card) ?? toTeachingChoices(slots);
+    // What to stress in an attached file taught as a reference, whole or on pages (none for a question or strict):
+    // it reaches the PDF outline and lecture as `emphasis` (lib/pdfEmphasis.ts), which the PDF scope never carried.
+    const studentLines = (planned.transcript ?? "").split(/\r?\n/).filter((l) => l.startsWith("Student: ")).map((l) => l.slice(9));
+    emphasisRef.current = emphasisFromChatPlan(slots, cardTeachingChoices(slots.card) ?? [], studentLines);
     const readings = toLearnerParts(slots);
     const base = learnerProfileRef.current ?? emptyProfile(subject);
     const next: LearnerProfile = readings.length
@@ -3839,6 +3855,8 @@ type BuildCost =
       // Absent (defaults to "reference") for a topic with no upload — matches today's existing,
       // unlabeled behavior exactly.
       ...(doc || slides ? { sourceScope: sourceScopeRef.current } : {}),
+      // The same emphasis the outline was planned with: its parts keep the boards of a new part (lib/pdfEmphasis.ts).
+      ...(doc ? emphasisField(sourceScopeRef.current, emphasisRef.current) : {}),
       learnerProfile: confirmedProfile,
       // The whole profile, so the script writer and every board generator can pitch this lecture
       // for this student (lib/learnerBrief.ts), not just a level word.
