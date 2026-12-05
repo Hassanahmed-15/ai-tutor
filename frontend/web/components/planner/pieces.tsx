@@ -5,7 +5,7 @@
  * her latest bubble (answer chips, the upload card, the plan card), the plan strip and the attachment chip. Theme
  * tokens only (--surface, --border, --accent, --text…), Tailwind classes, no globals.css.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { ArrowRight, Check, ChevronDown, FileText, Image as ImageIcon, Loader2, Pencil, Play, Presentation, Smartphone, Sparkles, TriangleAlert, Upload, X } from "lucide-react";
 import { LEVEL_PICKS, revealedText, type StripChip } from "./strip";
 import type { Attachment, PlannerUi } from "./types";
@@ -78,9 +78,14 @@ function scrollParent(el: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
-export function OptionsPiece({ ui, disabled, onChoose, onOther }: { ui: Extract<PlannerUi, { kind: "options" }>; disabled: boolean; onChoose: (values: string[], labels: string[]) => void; onOther: () => void }) {
+export function OptionsPiece({ ui, disabled, onChoose, onOtherText }: { ui: Extract<PlannerUi, { kind: "options" }>; disabled: boolean; onChoose: (values: string[], labels: string[]) => void; /** Their own words, alone: sent as a typed message, read as the box's text always was. */ onOtherText: (text: string) => void }) {
   // Picked BY POSITION (QA 2026-11-29: four chips sharing the value "Page 1" all ticked at one tap).
   const [picked, setPicked] = useState<number[]>([]);
+  // "Other…" opens a box right here among the options (owner, 2026-12-05: "other doesn't work in planning"; it used to
+  // only move the cursor to the chat box at the foot of the page). In a multi-pick its words go with the ticks.
+  const [otherOpen, setOtherOpen] = useState(false);
+  const [otherText, setOtherText] = useState("");
+  const typed = otherText.trim();
   const rich = ui.options.some((o) => o.description);
   const valueOf = (o: (typeof ui.options)[number]) => o.value ?? o.label;
   // "None of these" and a real part cannot both be ticked (UX audit 2026-12-04): ticking one clears the other. Only
@@ -107,12 +112,29 @@ export function OptionsPiece({ ui, disabled, onChoose, onOther }: { ui: Extract<
   }, [picked]);
   const toggle = (i: number, at: number) => {
     noteScroll(at);
+    // "None of these" rules out their own words too.
+    if (exclusive(i) && !picked.includes(i)) { setOtherText(""); setOtherOpen(false); }
     setPicked((p) => (p.includes(i) ? p.filter((x) => x !== i) : exclusive(i) ? [i] : [...p.filter((x) => !exclusive(x)), i]));
   };
   const send = () => {
     const opts = ui.options.filter((_, i) => picked.includes(i));
-    if (opts.length) onChoose(opts.map(valueOf), opts.map((o) => o.label));
+    // Only their own words: a typed answer, exactly as the chat box sends one. With ticks: one more chosen answer.
+    if (!opts.length) { if (typed) onOtherText(typed); return; }
+    onChoose([...opts.map(valueOf), ...(typed ? [typed] : [])], [...opts.map((o) => o.label), ...(typed ? [typed] : [])]);
   };
+  const typeOther = (v: string) => {
+    setOtherText(v);
+    if (v.trim()) setPicked((p) => p.filter((x) => !exclusive(x)));
+  };
+  const otherKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") { e.preventDefault(); setOtherOpen(false); setOtherText(""); return; }
+    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      if (ui.multi) send();
+      else if (typed) onOtherText(typed);
+    }
+  };
+  const count = picked.length + (typed ? 1 : 0);
   return (
     <div ref={groupRef} role="group" aria-label={ui.question} className="mt-3 [overflow-anchor:none]">
       <div className={rich ? "grid gap-2 sm:grid-cols-2" : "flex flex-wrap gap-2"}>
@@ -137,15 +159,41 @@ export function OptionsPiece({ ui, disabled, onChoose, onOther }: { ui: Extract<
             </button>
           );
         })}
-        {ui.allowOther && (
-          <button type="button" disabled={disabled} onClick={onOther} className={`${chipBase} ${rich ? "rounded-2xl px-4 py-3" : "rounded-full px-3.5 py-2"} border-dashed border-[var(--border-strong)] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text)]`}>
+        {ui.allowOther && !otherOpen && (
+          <button type="button" disabled={disabled} onClick={() => setOtherOpen(true)} className={`${chipBase} ${rich ? "rounded-2xl px-4 py-3" : "rounded-full px-3.5 py-2"} border-dashed border-[var(--border-strong)] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text)]`} data-planner-other="">
             <span className="flex items-center gap-1.5"><Pencil size={13} aria-hidden="true" /> Other…</span>
           </button>
         )}
+        {ui.allowOther && otherOpen && (
+          <div className={`flex items-center gap-2 border ${rich ? "rounded-2xl px-3 py-2 sm:col-span-2" : "w-full rounded-full px-3 py-1.5"} ${typed ? "border-[var(--accent)] bg-[var(--accent-soft)]" : "border-[var(--accent)] bg-[var(--surface)]"}`}>
+            <Pencil size={13} aria-hidden="true" className="shrink-0 text-[var(--text-muted)]" />
+            <input
+              autoFocus
+              type="text"
+              value={otherText}
+              disabled={disabled}
+              maxLength={200}
+              onChange={(e) => typeOther(e.target.value)}
+              onKeyDown={otherKey}
+              placeholder={ui.multi ? "Type your own (it goes with what you tick)" : "Type your own answer"}
+              aria-label="Your own answer"
+              className="min-w-0 flex-1 bg-transparent py-1 text-[0.95rem] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)]"
+              data-planner-other-input=""
+            />
+            {!ui.multi && (
+              <button type="button" disabled={disabled || !typed} onClick={() => onOtherText(typed)} aria-label="Send your answer" className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-[var(--accent-on)] transition-opacity disabled:opacity-40">
+                <ArrowRight size={15} aria-hidden="true" />
+              </button>
+            )}
+            <button type="button" onClick={() => { setOtherOpen(false); setOtherText(""); }} aria-label="Close your own answer" className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]">
+              <X size={14} aria-hidden="true" />
+            </button>
+          </div>
+        )}
       </div>
       {ui.multi && (
-        <button type="button" disabled={disabled || !picked.length} onClick={send} className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 text-[0.9rem] font-semibold text-[var(--accent-on)] transition-opacity hover:bg-[var(--accent-hover)] disabled:opacity-40">
-          Continue{picked.length ? ` (${picked.length})` : ""} <ArrowRight size={15} aria-hidden="true" />
+        <button type="button" disabled={disabled || !count} onClick={send} className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 text-[0.9rem] font-semibold text-[var(--accent-on)] transition-opacity hover:bg-[var(--accent-hover)] disabled:opacity-40">
+          Continue{count ? ` (${count})` : ""} <ArrowRight size={15} aria-hidden="true" />
         </button>
       )}
     </div>

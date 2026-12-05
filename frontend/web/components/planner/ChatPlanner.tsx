@@ -314,6 +314,13 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
       ...(att ? { attachmentId: att.id } : {}),
     }, labels.join(", "), att ? { add: att, file: att } : undefined);
   };
+  /** "Other…" typed in the options themselves: sent as a typed message, exactly as the box sends one. */
+  const sendTyped = (text: string) => {
+    const att = pending?.attachment;
+    if (att) setPending(null);
+    setOtherHint(false);
+    send({ text, attachmentId: att?.id }, text, att ? { add: att, file: att } : undefined);
+  };
   const startNow = () => {
     if (busy) return;
     if (isReady && lastIsAria) onReady(result(live.current.slots));
@@ -426,7 +433,7 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
                   )}
                   {latest && activeUi && (
                     <div className="motion-safe:animate-[plannerIn_240ms_ease-out]">
-                      {activeUi.kind === "options" && <OptionsPiece key={m.id} ui={activeUi} disabled={busy} onChoose={(v, l) => choose(v, l, activeUi)} onOther={() => { setOtherHint(true); focusBox(); }} />}
+                      {activeUi.kind === "options" && <OptionsPiece key={m.id} ui={activeUi} disabled={busy} onChoose={(v, l) => choose(v, l, activeUi)} onOtherText={sendTyped} />}
                       {activeUi.kind === "upload" && <UploadPiece ui={hasPdf ? { ...activeUi, accept: ["phone"] } : activeUi} disabled={busy || Boolean(cardUpload && !cardUpload.error)} upload={cardUpload} onPickFile={() => pickFile("card")} onDropFile={(f) => takeFiles([f], "card", activeUi.purpose)} onPhone={() => setPhone("card")} />}
                       {activeUi.kind === "ready" && <ReadyPiece ui={activeUi} disabled={busy} onStart={startFromCard} />}
                     </div>
