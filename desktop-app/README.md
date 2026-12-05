@@ -39,6 +39,7 @@ The warnings appear because the app is not signed with a paid certificate (Apple
 npm install
 npm start          # run the app without building an installer
 npm test           # launches the app against live Aria and checks it (screenshots in ~/aria-qa-images/desktop-app)
+npm run test:pdf -- a.pdf b.pdf  # Open PDF into the reader (local Aria)
 npm run test:screen  # the screen-mark overlay, off screen and free (mock); needs ARIA_URL=http://localhost:3000 and a local Aria
 npm run dist:mac   # Mac .dmg
 npm run dist:win   # Windows .exe (builds on a Mac too)
@@ -57,6 +58,7 @@ To point the app at another Aria (for example a local one): `ARIA_URL=http://loc
 - Window size and place are remembered. Copy/paste, zoom, back/forward and full screen work from the menu and keyboard.
 - Chrome's own speech recognition does not work outside Chrome, so the app hides it and Aria's voice uses Gemini's listening instead, as it does in Firefox.
 - **Screen marks** (`screen.js`): Ctrl+Alt+A (or Ctrl+Alt+M if another app holds it), also in the app menu. A see-through window over the screen takes the mark; clicks pass through it to other apps the rest of the time. The board itself is a page of the Aria website (`frontend/web/public/screen/`), so it uses the app's own sign-in, and its explaining, voice and videos run on the Aria server (`frontend/web/app/api/screen/`), never in the app. `ARIA_SCREEN_MOCK=1 npm start` runs marks with no paid call.
+- **Open PDF** (1.3.0): **⌘O / Ctrl+O**, the menu, the tray icon, or opening a PDF *with* Aria (Finder's Open With, dropping it on the Dock icon, Windows' Open with) opens it at once in Aria's PDF reader (`frontend/web/public/screen/read.html`, a page of the website). The file is read here and handed to the page through `preload.js` (`window.ariaDesktop`); it stays on the computer. There the student marks anything and Aria explains it (drawn, or words only, as she decides), and L / P turn it into a lesson or practice questions. The front page has a **PDF** door with the steps and keys. `npm run test:pdf -- a.pdf b.pdf` checks it against a local Aria (`ARIA_URL=http://localhost:3000`).
 - On Windows, closing Aria's window quits the app. On a Mac, Aria keeps running in the background, so ⌃⌥A still works, until you quit it.
 
 To change the icon, edit `build/icon.svg` and run `npm run icon`.

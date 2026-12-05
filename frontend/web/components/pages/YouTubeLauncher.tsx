@@ -56,7 +56,13 @@ export function YouTubeLauncher({
   onStart,
   initialUrl = "",
   compact = false,
+  label,
+  buttonClassName,
 }: {
+  /** The button's word (default: "Video" compact, "Summarize a YouTube lecture" otherwise). */
+  label?: string;
+  /** The button's look, replacing the built-in one (the front page header's labelled pills). */
+  buttonClassName?: string;
   /** A chip inside the composer (icon and one word) instead of the header button. */
   compact?: boolean;
   /** A checked, confirmed video link: hand it to the lesson builder. */
@@ -168,14 +174,14 @@ export function YouTubeLauncher({
         onBlur={() => setTipOpen(false)}
         aria-expanded={open}
         aria-describedby={tipOpen && !open ? tipId : undefined}
-        className={compact
+        className={buttonClassName ? `${buttonClassName} ${open ? "border-[var(--accent)] text-[var(--accent)]" : ""}` : compact
           ? `inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[0.8125rem] transition-colors ${open ? "border-[var(--hud-line-strong)] bg-[var(--hud-surface-2)] text-[var(--hud-text)]" : "border-[var(--hud-line)] text-[var(--hud-text-dim)] hover:border-[var(--hud-line-strong)] hover:text-[var(--hud-text)]"}`
           : `inline-flex h-9 items-center gap-2 rounded-[var(--radius)] px-3 text-[0.875rem] transition-colors hover:bg-[var(--hud-surface-2)] hover:text-[var(--hud-text)] ${
           open ? "bg-[var(--hud-surface-2)] text-[var(--hud-text)]" : "text-[var(--hud-text-dim)]"
         }`}
       >
         <PlayGlyph size={compact ? 14 : 16} />
-        <span className={compact ? "home-pill-label max-sm:sr-only" : "max-sm:sr-only"}>{compact ? "Video" : "Summarize a YouTube lecture"}</span>
+        <span className={buttonClassName ? "hidden text-[0.8125rem] font-medium sm:inline" : compact ? "home-pill-label max-sm:sr-only" : "max-sm:sr-only"}>{label ?? (compact ? "Video" : "Summarize a YouTube lecture")}</span>
       </button>
       {tipOpen && !open && (
         <span

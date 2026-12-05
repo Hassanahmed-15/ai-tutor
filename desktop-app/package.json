@@ -1,7 +1,7 @@
 {
   "name": "aria-desktop",
   "productName": "Aria",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Aria, your AI tutor, as a desktop app",
   "author": "Aria",
   "private": true,
@@ -13,7 +13,8 @@
     "dist:win": "env -u ELECTRON_RUN_AS_NODE electron-builder --win",
     "dist": "env -u ELECTRON_RUN_AS_NODE electron-builder --mac --win",
     "test": "env -u ELECTRON_RUN_AS_NODE electron test/selftest.js",
-    "test:screen": "env -u ELECTRON_RUN_AS_NODE electron test/screen-selftest.js"
+    "test:screen": "env -u ELECTRON_RUN_AS_NODE electron test/screen-selftest.js",
+    "test:pdf": "env -u ELECTRON_RUN_AS_NODE electron test/pdf-selftest.js"
   },
   "devDependencies": {
     "electron": "44.9.0",
@@ -52,6 +53,15 @@
         "NSScreenCaptureUsageDescription": "Aria sees your screen only when you press Control-Option-A to mark something, so she can explain it."
       }
     },
+    "fileAssociations": [
+      {
+        "ext": "pdf",
+        "name": "PDF Document",
+        "description": "PDF Document",
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ],
     "dmg": {
       "title": "Install Aria",
       "contents": [

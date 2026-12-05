@@ -1,6 +1,6 @@
 // Aria desktop: a window onto the live Aria website. Nothing of Aria's own code is copied in,
 // so the app always shows exactly what the website shows, and updates when the website does.
-const { app, BrowserWindow, Menu, Notification, Tray, nativeImage, shell, session, systemPreferences } = require("electron");
+const { app, BrowserWindow, Menu, Notification, Tray, dialog, ipcMain, nativeImage, shell, session, systemPreferences } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const marks = require("./screen");
@@ -126,7 +126,7 @@ function guardNavigation(contents) {
   });
 }
 
-function createWindow() {
+function createWindow(url = ARIA_URL) {
   const state = loadWindowState();
   const win = new BrowserWindow({
     x: state.x,
@@ -154,10 +154,65 @@ function createWindow() {
     }
   });
 
-  win.loadURL(ARIA_URL);
+  win.loadURL(url);
   mainWindow = win;
   return win;
 }
+
+// ---- Open PDF (1.3.0): the website's PDF reader (frontend/web/public/screen/read.html) ----
+// ⌘O / Ctrl+O, the tray icon, or a PDF opened with Aria (Finder's "Open With", a PDF dropped on the
+// Dock icon, Windows' "Open with"). The file is read here and handed to the reader page, which asks
+// for it through preload.js (window.ariaDesktop.takePdf). It stays on the computer.
+
+const readerUrl = () => new URL("/screen/read.html", ARIA_URL).href;
+const MAX_PDF_BYTES = 300 * 1024 * 1024;
+let pendingPdf = null; // { name, data }
+let startupPdf = null; // a PDF Aria was opened with, before the window exists
+
+function isPdfPath(p) {
+  return typeof p === "string" && /\.pdf$/i.test(p) && fs.existsSync(p);
+}
+
+function openPdfPath(file) {
+  try {
+    if (fs.statSync(file).size > MAX_PDF_BYTES) return notify("Aria", "That PDF is too big to open (over 300 MB).");
+    pendingPdf = { name: path.basename(file), data: fs.readFileSync(file) };
+  } catch (err) {
+    return notify("Aria", `Couldn't open that PDF: ${err?.message ?? err}`);
+  }
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+  if (!win) return createWindow(readerUrl());
+  // The reader already open takes it at once; otherwise the reader opens and asks for it.
+  if (win.webContents.getURL().startsWith(readerUrl())) {
+    const f = pendingPdf;
+    pendingPdf = null;
+    win.webContents.send("pdf:open", { name: f.name, data: new Uint8Array(f.data) });
+  } else {
+    win.loadURL(readerUrl());
+  }
+  openAria();
+}
+
+async function choosePdf() {
+  const parent = BrowserWindow.getFocusedWindow() || mainWindow || undefined;
+  const picked = await dialog.showOpenDialog(parent, { title: "Open a PDF", properties: ["openFile"], filters: [{ name: "PDF", extensions: ["pdf"] }] });
+  if (!picked.canceled && picked.filePaths[0]) openPdfPath(picked.filePaths[0]);
+}
+
+ipcMain.handle("pdf:take", (event) => {
+  if (!isAria(event.sender.getURL())) return null;
+  const f = pendingPdf;
+  pendingPdf = null;
+  return f ? { name: f.name, data: new Uint8Array(f.data) } : null;
+});
+ipcMain.on("pdf:choose", (event) => isAria(event.sender.getURL()) && choosePdf());
+
+// A Mac hands over a PDF opened with Aria by this event, sometimes before the app is ready.
+app.on("open-file", (event, file) => {
+  event.preventDefault();
+  if (app.isReady()) openPdfPath(file);
+  else startupPdf = file;
+});
 
 // ---- permissions ----
 
@@ -204,6 +259,7 @@ function buildMenu() {
   const hotkey = marks.hotkeyAccelerator();
   // Shown beside the menu item but not registered by the menu: the hotkey works from any app (screen.js).
   const markItem = { label: "Mark Something on Screen", ...(hotkey ? { accelerator: hotkey, registerAccelerator: false } : {}), click: () => marks.startMark() };
+  const openPdfItem = { label: "Open PDF…", accelerator: "CmdOrCtrl+O", click: () => choosePdf() };
   const template = [
     ...(isMac
       ? [
@@ -213,6 +269,7 @@ function buildMenu() {
               { role: "about" },
               { type: "separator" },
               markItem,
+              openPdfItem,
               { label: "Screen Recording Settings…", click: () => marks.screenSettings() },
               { type: "separator" },
               { role: "services" },
@@ -225,7 +282,7 @@ function buildMenu() {
             ],
           },
         ]
-      : [{ label: "File", submenu: [markItem, { label: "Screen-mark log (for help)", click: () => marks.openLog() }, { type: "separator" }, { role: "quit" }] }]),
+      : [{ label: "File", submenu: [openPdfItem, markItem, { label: "Screen-mark log (for help)", click: () => marks.openLog() }, { type: "separator" }, { role: "quit" }] }]),
     // Without an Edit menu, copy and paste shortcuts do nothing on a Mac.
     { role: "editMenu" },
     {
@@ -301,6 +358,7 @@ function makeTray() {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: `Mark something on screen${marks.hotkeyAccelerator() ? `   (${shortcutWords()})` : ""}`, click: () => marks.startMark() },
+      { label: "Open a PDF…", click: () => choosePdf() },
       { label: "Open Aria", click: openAria },
       { type: "separator" },
       { label: "Screen-mark log (for help)", click: () => marks.openLog() },
@@ -316,7 +374,12 @@ function makeTray() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", openAria);
+  // Windows: a PDF opened with Aria while it runs arrives as the second launch's arguments.
+  app.on("second-instance", (_event, argv) => {
+    const pdf = argv.slice(1).find(isPdfPath);
+    if (pdf && app.isReady()) openPdfPath(pdf);
+    else openAria();
+  });
   app.on("before-quit", () => (quitting = true));
 
   app.on("web-contents-created", (_event, contents) => guardNavigation(contents));
@@ -328,7 +391,10 @@ if (!app.requestSingleInstanceLock()) {
     marks.setTroubleHandler((message) => notify("Aria", message));
     if (useTray && process.env.ARIA_SCREEN_SELFTEST !== "1") makeTray();
     buildMenu();
-    createWindow();
+    // Opened with a PDF (a Mac's open-file, or Windows' first argument): straight into the reader.
+    const firstPdf = startupPdf ?? (isMac ? null : process.argv.slice(1).find(isPdfPath));
+    if (firstPdf) openPdfPath(firstPdf);
+    else createWindow();
     // Another app already holds both shortcuts: say so once, and how to mark instead.
     if (!marks.hotkeyAccelerator() && process.env.ARIA_SCREEN_SELFTEST !== "1") {
       setTimeout(() => notify("Aria's screen shortcut is taken", "Another app uses Ctrl + Alt + A and Ctrl + Alt + M. Use the Aria icon by the clock → Mark something on screen."), 4000);

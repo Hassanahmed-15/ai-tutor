@@ -180,7 +180,8 @@ export class Board {
    */
   constructor(el, opts = {}) {
     this.el = el;
-    this.opts = { mock: false, voiceOn: () => true, slideOn: () => true, stayOpen: () => false, drawMode: () => "pencil", ...opts };
+    // decide (the PDF reader): Aria chooses a drawing or words only for each answer (lib/screen/explain.ts).
+    this.opts = { mock: false, voiceOn: () => true, slideOn: () => true, stayOpen: () => false, drawMode: () => "pencil", decide: false, ...opts };
     const $ = (sel) => el.querySelector(sel);
     this.p = {
       title: $(".b-title"),
@@ -433,8 +434,14 @@ export class Board {
     // The sheet is 4:3 plus its subtitles and the row of follow-ups under it.
     const bh = Math.max(this.el.offsetHeight, pencil ? Math.round(bw * 0.75) + 150 : 420);
     // Never under the capsule at the top of the screen.
-    const TOP = this.opts.stayOpen() ? 8 : 78;
+    const TOP = this.opts.stayOpen() ? 8 : this.opts.top ?? 78;
     const gap = 18;
+    // Docked (the PDF reader): always at the right edge; the reader moves the page out from under it.
+    if (this.opts.dock) {
+      this.el.style.left = `${Math.max(8, W - bw - 16)}px`;
+      this.el.style.top = `${TOP}px`;
+      return;
+    }
     let left = box.right + gap;
     let top = box.top - 10;
     if (left + bw > W - 8) left = box.left - gap - bw;
@@ -532,6 +539,7 @@ export class Board {
     p.full.textContent = "▶ Video";
     this.setOrb("thinking");
     this.resetSlide(this.opts.slideOn() ? "waiting" : "off");
+    this.el.classList.remove("textmode");
     this.show();
     if (box && W && H) this.place(box, W, H);
     try {
@@ -539,7 +547,8 @@ export class Board {
         fetch("/api/screen/explain", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ crop: shot.crop, context: shot.context, question, before, mock: this.opts.mock }),
+          // shot.pdf: the PDF reader's exact words under the mark (public/screen/read.js).
+          body: JSON.stringify({ crop: shot.crop, context: shot.context, question, before, mock: this.opts.mock, ...(shot.pdf ? { pdf: shot.pdf } : {}), ...(this.opts.decide ? { decide: true } : {}) }),
           signal: me.abort.signal,
         }),
         (ev) => {
@@ -548,8 +557,14 @@ export class Board {
           else if (ev.t === "concept") {
             // A follow-up keeps the question as the board's title; the pencil board gets the idea.
             if (!question) p.title.textContent = ev.concept;
+            // Words only (she chose no drawing): the sheet shows her whole answer to read.
+            me.show = ev.show === "text" ? "text" : "board";
+            if (me.show === "text") {
+              this.resetSlide("off");
+              this.el.classList.add("textmode");
+            }
             // The pencil board opens now with its heading, while she starts to speak.
-            if (this.opts.slideOn() && this.opts.drawMode() === "pencil" && !/^unclear$/i.test(ev.concept)) this.openSketch(me).preTitle(ev.concept);
+            else if (this.opts.slideOn() && this.opts.drawMode() === "pencil" && !/^unclear$/i.test(ev.concept)) this.openSketch(me).preTitle(ev.concept);
           }
           else if (ev.t === "text") {
             if (!first) {
@@ -574,7 +589,11 @@ export class Board {
             });
             if (!this.opts.voiceOn()) this.setOrb("idle");
             const clear = !/^unclear$/i.test(ev.concept ?? "");
-            if (this.opts.slideOn() && clear) this.opts.drawMode() === "pencil" ? this.makeSketch(me) : this.makeSlide(me);
+            if (me.show === "text") this.opts.onShown?.("text");
+            else if (this.opts.slideOn() && clear) {
+              this.opts.onShown?.("board");
+              this.opts.drawMode() === "pencil" ? this.makeSketch(me) : this.makeSlide(me);
+            }
             else this.resetSlide("off");
             p.full.hidden = !clear;
             this.opts.onSpend?.();

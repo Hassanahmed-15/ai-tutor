@@ -16,6 +16,8 @@ import { setPendingLecture } from "@/lib/pendingLecture";
 import { peekPendingCurriculum, peekPendingTopic, takePendingCurriculum, takePendingTopic } from "@/lib/pendingTopic";
 import { PromptTiles } from "@/components/pages/PromptTiles";
 import { ScreenMarkHelp } from "@/components/pages/ScreenMarkHelp";
+import { PdfShelfCard, ReadPdfPill } from "@/components/pages/PdfReaderDoor";
+import { takeReaderHandoff } from "@/lib/readerShelf";
 import { findYouTubeLink } from "@/lib/youtube/videoUrl";
 import { YouTubeLauncher } from "@/components/pages/YouTubeLauncher";
 import { AriaMark } from "@/components/brand/AriaMark";
@@ -200,6 +202,24 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
     go("learn");
   }, [arrivedWithTopic, arrivedWithLesson, go]);
 
+  // "Make a lesson" / "Practice" in the PDF reader (public/screen/read.html): the PDF and what was marked
+  // arrive here and open the planning chat, as if the student had attached the file and typed the request.
+  // (No "still mounted" guard: the note is taken once, and React's double effect in development
+  // would otherwise drop it.)
+  useEffect(() => {
+    void takeReaderHandoff().then((handed) => {
+      if (!handed) return;
+      if (chatPlannerOn()) {
+        setChatError(null);
+        clearKeptChat();
+        setChat({ mode: handed.mode, text: handed.text || undefined, attachment: handed.file, key: Date.now() });
+        return;
+      }
+      setPendingBrief({ topic: handed.text, file: handed.file });
+      go("learn");
+    });
+  }, [go]);
+
   // A brand-new account meets the guide once, by itself; after that it waits behind its door.
   useEffect(() => {
     if (!user || arrivedWithTopic) return;
@@ -288,6 +308,9 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
         <nav aria-label="Main" className="flex items-center gap-2.5">
           {/* Desktop app only: how to mark anything on the screen, in a panel under this door. */}
           {user && <ScreenMarkHelp />}
+          {/* Owner 2026-12-06: no Read a PDF here — it is in the ask box and first on the Explore shelf. */}
+          {/* Owner 2026-12-06: YouTube up here (Read PDF took its place in the ask box). A link pasted in the box opens it too. */}
+          {user && <YouTubeLauncher key={videoHandOff?.key ?? 0} initialUrl={videoHandOff?.url} onStart={startWithVideo} label="YouTube" buttonClassName={HEADER_PILL} />}
           {/* Map and Guide say what they are (UX audit 2026-12-04: four unlabelled icons); theme and account stay icons. */}
           {user && (
             <button type="button" onClick={() => go("knowledge")} aria-label="My map: what to review next" title="My map: what you know and what to review next" className={HEADER_PILL}>
@@ -372,7 +395,8 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
                           <Smartphone aria-hidden="true" size={14} strokeWidth={1.8} /> <span className="home-pill-label">Phone</span>
                         </button>
                       )}
-                      {!practising && <YouTubeLauncher key={videoHandOff?.key ?? 0} initialUrl={videoHandOff?.url} onStart={startWithVideo} compact />}
+                      {/* Owner 2026-12-06: Read PDF where the Video chip was (YouTube is in the header now). */}
+                      {!practising && user && <ReadPdfPill />}
                     </>
                   )}
                   <span className="flex-1" />
@@ -403,6 +427,8 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
                 {/* Three rooms: Practice questions is the ask box's own Practice switch, so it is not a card here as well
                     (UX audit 2026-12-04: the card only flipped that switch). */}
                 <div className="home-shelf">
+                  {/* Owner 2026-12-06: the PDF reader as a main door, across the shelf and first. */}
+                  <PdfShelfCard />
                   <a className="home-row" href="/courses" aria-label="Browse courses">
                     <span className="home-ico" aria-hidden="true"><GraduationCap size={20} strokeWidth={1.8} /></span>
                     <span className="home-rb"><b>Courses</b><span>IGCSE, O Level, A Level, AP</span></span>

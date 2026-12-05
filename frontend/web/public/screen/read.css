@@ -1,0 +1,137 @@
+/* The PDF reader (read.html). The board itself is board.css; this is the reader around it. */
+body.reader { background: #17161d; color: var(--text); font-family: var(--ui); overflow: hidden; }
+body.reader kbd { display: inline-block; min-width: 20px; padding: 1px 6px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.22); border-bottom-width: 2px; background: rgba(255, 255, 255, 0.07); font: 700 11.5px/1.4 var(--ui); color: #fff; text-align: center; }
+
+/* ---------- the bar ---------- */
+.r-bar { position: fixed; z-index: 20; top: 0; left: 0; right: 0; height: 56px; display: flex; align-items: center; gap: 14px; padding: 0 12px; background: #0b0a10; border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+.r-home { display: inline-flex; align-items: center; gap: 4px; height: 36px; padding: 0 12px 0 8px; border-radius: 10px; color: var(--muted); text-decoration: none; font: 600 14px var(--ui); flex: none; }
+.r-home:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+.r-file { min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.r-name { font: 700 14px var(--ui); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30vw; }
+.r-page { font: 500 12px var(--ui); color: var(--muted); white-space: nowrap; }
+.r-pageno { width: 3.2em; padding: 0 4px; border: 1px solid transparent; border-radius: 5px; background: rgba(255, 255, 255, 0.06); color: #fff; font: 600 12px var(--ui); text-align: center; }
+.r-pageno:focus { outline: none; border-color: var(--violet-2); }
+.r-tools { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); margin: 0 auto; flex: none; }
+.r-tools .tool { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 10px; border-radius: 999px; color: rgba(255, 255, 255, 0.72); font: 600 13px var(--ui); }
+.r-tools .tool:hover { color: #fff; background: rgba(255, 255, 255, 0.1); }
+.r-tools .tool[aria-pressed="true"] { background: var(--yellow); color: #000; }
+.r-tools .tool:focus-visible { outline: 2px solid var(--yellow); outline-offset: 1px; }
+.r-right { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: none; }
+.r-tools:not([hidden]) + .r-right { margin-left: 0; }
+.r-zoom { display: flex; align-items: center; gap: 2px; height: 34px; padding: 0 3px; border-radius: 10px; background: rgba(255, 255, 255, 0.06); }
+.r-zoom button { all: unset; cursor: pointer; width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; font: 700 16px var(--ui); color: var(--muted); }
+.r-zoom button:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.r-zoomv { min-width: 44px; text-align: center; font: 600 12px var(--ui); color: var(--muted); }
+.r-btn { height: 34px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.05); font: 600 13px var(--ui); color: #fff; white-space: nowrap; }
+.r-btn:hover { background: rgba(255, 255, 255, 0.12); }
+.r-lesson-all { background: var(--violet); border-color: transparent; }
+.r-lesson-all:hover { background: #7c4cf0; }
+.r-keys { width: 34px; padding: 0; font-size: 15px; }
+.r-short { display: none; }
+@media (max-width: 1080px) { .r-tools .tool span { display: none; } .r-tools .tool { padding: 0 9px; } .r-long { display: none; } .r-short { display: inline; } }
+@media (max-width: 760px) { .r-zoom { display: none !important; } .r-name { max-width: 34vw; } }
+
+/* ---------- the pages ---------- */
+.r-pages { touch-action: pan-x pan-y; position: fixed; top: 56px; left: 0; right: 0; bottom: 0; overflow: auto; padding: 22px 24px 120px; display: flex; flex-direction: column; align-items: center; gap: 16px; align-items: safe center; outline: none; cursor: crosshair; overscroll-behavior: contain; }
+body.tool-highlight .r-pages { cursor: text; }
+.r-page-box { position: relative; flex: none; background: #fff; box-shadow: 0 6px 26px rgba(0, 0, 0, 0.45); border-radius: 3px; }
+.r-page-box canvas { display: block; width: 100%; height: 100%; border-radius: 3px; }
+.r-page-box::after { content: attr(data-n); position: absolute; right: -36px; bottom: 2px; font: 600 11px var(--ui); color: var(--faint); }
+#ink { position: fixed; top: 56px; left: 0; right: 0; bottom: 0; width: 100vw; height: calc(100vh - 56px); pointer-events: none; z-index: 3; }
+
+/* ---------- after a mark ---------- */
+.r-pop { position: fixed; z-index: 12; display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 999px; background: #000; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(255, 228, 92, 0.4); }
+.r-pop button { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 13px; border-radius: 999px; font: 600 13px var(--ui); color: #fff; white-space: nowrap; }
+.r-pop button:hover { background: rgba(255, 255, 255, 0.12); }
+.r-pop button kbd { font-size: 10.5px; padding: 0 5px; opacity: 0.75; }
+.r-pop .r-go { background: var(--yellow); color: #000; }
+.r-pop .r-go:hover { background: #fff1a0; }
+.r-pop .r-go kbd { color: #000; border-color: rgba(0, 0, 0, 0.3); background: rgba(0, 0, 0, 0.06); }
+.r-pop .r-pop-x { width: 30px; padding: 0; justify-content: center; color: var(--muted); }
+
+/* ---------- ask about the page ---------- */
+.r-ask { position: fixed; z-index: 6; left: 50%; bottom: 22px; transform: translateX(-50%); width: min(620px, calc(100vw - 32px)); display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 18px; border-radius: 999px; background: rgba(11, 10, 16, 0.92); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
+.r-ask input { flex: 1; min-width: 0; height: 36px; border: 0; background: transparent; color: #fff; font: 500 14.5px var(--ui); outline: none; }
+.r-ask input::placeholder { color: var(--faint); }
+.r-ask button { width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--violet); color: #fff; display: grid; place-items: center; flex: none; }
+
+/* ---------- no PDF yet ---------- */
+.r-empty { position: fixed; inset: 56px 0 0; display: grid; place-items: center; padding: 24px; overflow: auto; }
+.r-empty-in { max-width: 520px; text-align: center; }
+.r-empty h1 { margin: 18px 0 6px; font: 800 34px/1.1 var(--ui); color: #fff; letter-spacing: -0.01em; }
+.r-empty p { margin: 0; color: var(--muted); font: 500 15.5px/1.5 var(--ui); }
+.r-orb { position: relative; display: inline-block; width: 64px; height: 64px; border-radius: 50%; background: radial-gradient(circle at 35% 28%, #efe7ff 0 8%, #b69cff 22%, #8b5cf6 55%, #5b2fd1 100%); box-shadow: 0 10px 34px rgba(139, 92, 246, 0.55); }
+.r-orb::before, .r-orb::after { content: ""; position: absolute; top: 24px; width: 7px; height: 11px; border-radius: 4px; background: #1b1035; }
+.r-orb::before { left: 20px; } .r-orb::after { right: 20px; }
+.r-orb i { position: absolute; left: 24px; top: 40px; width: 16px; height: 7px; border-bottom: 3px solid #1b1035; border-radius: 0 0 14px 14px; }
+.r-big { margin-top: 22px; height: 50px; padding: 0 28px; border-radius: 14px; border: 0; background: var(--yellow); color: #000; font: 700 16px var(--ui); box-shadow: 0 10px 30px rgba(255, 228, 92, 0.18); }
+.r-big:hover { background: #fff1a0; }
+.r-empty .r-sub { margin-top: 12px; font-size: 13px; color: var(--faint); }
+.r-recent { margin-top: 30px; text-align: left; }
+.r-recent h2 { margin: 0 0 8px; font: 700 12px var(--ui); letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
+.r-recent ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.r-recent button { all: unset; box-sizing: border-box; cursor: pointer; width: 100%; display: flex; justify-content: space-between; gap: 14px; padding: 11px 14px; border-radius: 12px; background: rgba(255, 255, 255, 0.05); font: 600 14px var(--ui); color: #fff; }
+.r-recent button:hover { background: rgba(255, 255, 255, 0.1); }
+.r-recent button span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.r-recent button span:last-child { color: var(--faint); font-weight: 500; flex: none; }
+
+/* ---------- how it works ---------- */
+.r-help { position: fixed; z-index: 35; top: 72px; right: 16px; width: min(380px, calc(100vw - 32px)); padding: 22px 22px 20px; border-radius: 20px; background: #0b0a10; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
+.r-help h2 { margin: 0 0 12px; font: 800 20px var(--ui); color: #fff; }
+.r-help ol { margin: 0; padding: 0 0 0 20px; display: grid; gap: 8px; font: 500 14px/1.45 var(--ui); color: var(--text); }
+.r-help ol b { color: #fff; }
+.r-keylist { margin: 16px 0 0; padding: 14px 0 0; border-top: 1px solid rgba(255, 255, 255, 0.08); display: grid; gap: 7px; }
+.r-keylist div { display: flex; align-items: center; gap: 12px; }
+.r-keylist dt { width: 66px; flex: none; display: flex; gap: 4px; }
+.r-keylist dd { margin: 0; font: 500 13px var(--ui); color: var(--muted); }
+.r-help-x { position: absolute; top: 12px; right: 12px; width: 30px; height: 30px; border-radius: 50%; border: 0; background: transparent; color: var(--muted); display: grid; place-items: center; }
+.r-help-x:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.r-help-ok { width: 100%; margin-top: 16px; height: 44px; }
+
+/* ---------- small things ---------- */
+.r-loading { position: fixed; inset: 56px 0 0; display: grid; place-content: center; justify-items: center; gap: 14px; color: var(--muted); font: 600 14px var(--ui); z-index: 4; background: #17161d; }
+.r-loading span { width: 28px; height: 28px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, 0.12); border-top-color: var(--violet-2); animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.r-drop { position: fixed; inset: 12px; z-index: 50; display: grid; place-items: center; border: 2px dashed var(--violet-2); border-radius: 22px; background: rgba(11, 10, 16, 0.82); pointer-events: none; }
+.r-drop span { font: 800 30px var(--ui); color: var(--violet-2); }
+.r-toast { position: fixed; z-index: 60; left: 50%; bottom: 86px; transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 11px 18px; border-radius: 12px; background: #000; color: #fff; font: 600 13.5px/1.4 var(--ui); box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(255, 255, 255, 0.12); }
+
+/* The board in the reader: under the bar, sized like the desktop overlay's. */
+body.reader .isle { top: 66px; }
+body.reader .board { position: fixed; width: clamp(420px, 38vw, 600px); }
+.b-lesson { background: var(--violet); border-color: transparent; color: #fff; }
+.b-lesson:hover { background: #7c4cf0; }
+/* The pages slide left to make room for the board (read.js slidePages). */
+#pages, #ink { transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1); }
+/* Over a white page the board's see-through chips are hard to read: solid in the reader. */
+body.reader .b-chip, body.reader .b-ask { background: #15131f; -webkit-backdrop-filter: none; backdrop-filter: none; }
+body.reader .b-chip:hover { background: #241f38; }
+body.reader .b-lesson { background: var(--violet); }
+body.reader .b-lesson:hover { background: #7c4cf0; }
+
+/* Mouse or finger: the help says what fits. */
+.only-touch { display: none; }
+@media (pointer: coarse) { .only-touch { display: list-item; } .only-mouse { display: none !important; } .r-pop kbd { display: none; } }
+/* The page's ask box steps aside while the board is open on narrow screens. */
+@media (max-width: 1100px) { body.board-open .r-ask { display: none; } }
+
+/* ---------- a phone ---------- */
+@media (max-width: 700px) {
+  .r-bar { gap: 6px; padding: 0 6px; }
+  .r-home { padding: 0 6px; }
+  .r-home span { display: none; }
+  .r-name { max-width: 28vw; font-size: 13px; }
+  .r-tools .tool { padding: 0 8px; height: 30px; }
+  .r-btn { padding: 0 10px; height: 32px; font-size: 12.5px; }
+  .r-right { gap: 5px; }
+  .r-keys { display: none; }
+  .r-pages { padding: 10px 10px 110px; gap: 10px; }
+  .r-page-box::after { display: none; }
+  /* The board is a sheet along the bottom, under her capsule. */
+  body.reader .board { left: 8px !important; right: 8px; width: auto; top: auto !important; bottom: 8px; max-height: calc(100vh - 140px); overflow-y: auto; }
+  body.reader .isle { top: 62px; max-width: calc(100vw - 16px); }
+  .r-pop { max-width: calc(100vw - 16px); }
+  .r-pop button { padding: 0 10px; font-size: 12.5px; }
+  .r-help { top: 64px; right: 8px; left: 8px; width: auto; }
+  .r-empty h1 { font-size: 28px; }
+}

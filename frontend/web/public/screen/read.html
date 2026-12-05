@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aria: read a PDF</title>
+  <link rel="icon" href="/aria-icon-dark.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap">
+  <link rel="stylesheet" href="board.css">
+  <link rel="stylesheet" href="read.css">
+  <link rel="stylesheet" href="vendor/katex/katex.min.css">
+  <script src="vendor/katex/katex.min.js"></script>
+</head>
+<!--
+  THE PDF READER (owner, 2026-12-05): "Open PDF" on Aria's front screen opens a PDF at once, here.
+  Scroll it, mark anything with the mouse (circle, box, highlight, or click a word) and Aria explains
+  it on the same little board as the desktop app's ⌃⌥A marks: a pencil drawing when it helps, words
+  only when it does not. Anything marked can become a whole lesson or practice questions. The PDF
+  never leaves the computer until a lesson is made from it. Logic in read.js.
+-->
+<body class="reader">
+  <header class="r-bar">
+    <a class="r-home" href="/" title="Back to Aria (Esc twice)"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M15 18l-6-6 6-6" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Aria</span></a>
+    <div class="r-file" hidden>
+      <b class="r-name"></b>
+      <span class="r-page">Page <input class="r-pageno" inputmode="numeric" aria-label="Go to page" value="1"> of <span class="r-count">1</span></span>
+    </div>
+    <div class="r-tools" role="toolbar" aria-label="How to mark" hidden>
+      <button type="button" class="tool" data-tool="pencil" title="Pencil: circle or underline (1)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16l-1 4zM14 6l3 3" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Pencil</span></button>
+      <button type="button" class="tool" data-tool="box" title="Box: drag a rectangle (2)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="2" stroke="currentColor" stroke-width="2" stroke-dasharray="3.5 2.5" fill="none"/></svg><span>Box</span></button>
+      <button type="button" class="tool" data-tool="highlight" title="Highlight: drag over the words (3)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="9" width="18" height="7" rx="1.5" fill="currentColor" opacity="0.45"/><path d="M5 19h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Highlight</span></button>
+    </div>
+    <div class="r-right">
+      <div class="r-zoom" hidden>
+        <button type="button" data-zoom="-1" title="Smaller (−)">−</button>
+        <span class="r-zoomv">100%</span>
+        <button type="button" data-zoom="1" title="Bigger (+)">+</button>
+      </div>
+      <button type="button" class="r-btn r-lesson-all" data-act="lesson-all" title="A whole lesson from this PDF" hidden><span class="r-long">Lesson from this PDF</span><span class="r-short">Lesson</span></button>
+      <button type="button" class="r-btn" data-act="open" title="Open another PDF (Ctrl/⌘ + O)">Open</button>
+      <button type="button" class="r-btn r-keys" data-act="keys" title="How it works (?)">?</button>
+    </div>
+  </header>
+
+  <!-- No PDF yet: one big button, or drop it anywhere. -->
+  <section class="r-empty" hidden>
+    <div class="r-empty-in">
+      <span class="r-orb" aria-hidden="true"><i></i></span>
+      <h1>Open a PDF</h1>
+      <p>It opens right here, on your computer. Then mark anything and Aria explains it.</p>
+      <button type="button" class="r-big" data-act="open">Choose a PDF</button>
+      <p class="r-sub">or drop a PDF anywhere on this page</p>
+      <div class="r-recent" hidden><h2>Open again</h2><ul></ul></div>
+    </div>
+  </section>
+
+  <div id="pages" class="r-pages" tabindex="0" aria-label="The PDF" hidden></div>
+  <canvas id="ink"></canvas>
+  <div class="r-loading" hidden><span></span>Opening…</div>
+
+  <!-- After a mark: what to do with it, beside it. -->
+  <div class="r-pop" hidden>
+    <button type="button" class="r-go" data-act="explain">Explain <kbd>↵</kbd></button>
+    <button type="button" data-act="lesson">Make a lesson <kbd>L</kbd></button>
+    <button type="button" data-act="practice">Practice <kbd>P</kbd></button>
+    <button type="button" class="r-pop-x" data-act="cancel" title="Clear the mark (Esc)"><svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg></button>
+  </div>
+
+  <!-- Ask about the page in view, with no mark. -->
+  <form class="r-ask" hidden>
+    <input name="q" placeholder="Ask anything about this page…   ( / )" autocomplete="off">
+    <button title="Ask"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  </form>
+
+  <!-- How it works: shown the first time, and on "?". -->
+  <section class="r-help" role="dialog" aria-labelledby="r-help-t" hidden>
+    <button type="button" class="r-help-x" data-act="keys" title="Close (Esc)"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg></button>
+    <h2 id="r-help-t">How it works</h2>
+    <ol>
+      <li class="only-mouse"><b>Mark it.</b> Circle, box or highlight anything with the mouse, or just click a word.</li>
+      <li class="only-touch"><b>Mark it.</b> Tap a word, line or picture. Or press and hold, then draw round anything.</li>
+      <li><b>Explain.</b> Aria explains it: she draws it when a drawing helps, or just says it.</li>
+      <li><b>Want more?</b> Ask under her answer, or tap <b>Make a lesson</b> for a whole lesson on it.</li>
+    </ol>
+    <dl class="r-keylist only-mouse">
+      <div><dt><kbd>↵</kbd></dt><dd>Explain what I marked</dd></div>
+      <div><dt><kbd>L</kbd></dt><dd>Make a whole lesson of it</dd></div>
+      <div><dt><kbd>P</kbd></dt><dd>Practice questions on it</dd></div>
+      <div><dt><kbd>/</kbd></dt><dd>Ask about this page</dd></div>
+      <div><dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></dt><dd>Pencil · Box · Highlight</dd></div>
+      <div><dt><kbd>⌫</kbd></dt><dd>Undo a mark</dd></div>
+      <div><dt><kbd>Esc</kbd></dt><dd>Clear · close</dd></div>
+      <div><dt><kbd>+</kbd><kbd>−</kbd></dt><dd>Zoom</dd></div>
+      <div><dt><kbd class="r-mod">Ctrl</kbd><kbd>O</kbd></dt><dd>Open another PDF</dd></div>
+    </dl>
+    <button type="button" class="r-big r-help-ok" data-act="keys">Got it</button>
+  </section>
+
+  <div class="r-drop" aria-hidden="true" hidden><span>Drop the PDF</span></div>
+  <div class="r-toast" role="status" hidden></div>
+
+  <!-- The board: the same as the desktop overlay's (overlay.html), with "Make a lesson" added. -->
+  <aside id="board" class="board" hidden>
+    <div class="isle" role="status">
+      <span class="orb"><i></i></span>
+      <div class="isle-t">
+        <h2 class="b-title">Looking…</h2>
+        <span class="b-status">Looking at what you marked…</span>
+      </div>
+      <span class="isle-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      <button class="isle-btn b-mic" data-act="mic" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg></button>
+      <button class="isle-btn isle-x" data-act="close" title="Close (Esc)"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg></button>
+    </div>
+    <div class="sheet">
+      <div class="b-grip b-head" title="Drag to move"></div>
+      <div class="b-slide">
+        <video muted playsinline></video>
+        <div class="b-sketch" hidden></div>
+        <div class="b-slide-state"></div>
+        <div class="b-slide-tools">
+          <button class="b-btn" data-act="replay" title="Draw it again"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button class="b-btn" data-act="bigger" title="Bigger">⤢</button>
+          <button class="b-btn" data-act="close" title="Close (Esc)"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg></button>
+        </div>
+      </div>
+      <div class="b-play" hidden>
+        <div class="b-play-ask"><span class="b-tag">Your turn</span><span class="q"></span></div>
+        <div class="b-play-host"></div>
+        <div class="b-play-say" aria-live="polite"></div>
+      </div>
+      <div class="b-cap" aria-live="polite"></div>
+      <div class="b-text"></div>
+    </div>
+    <div class="b-row">
+      <button class="b-chip" data-ask="simpler">Simpler</button>
+      <button class="b-chip" data-ask="example">Example</button>
+      <button class="b-chip" data-ask="quiz">Quiz me</button>
+      <button class="b-chip b-try" data-act="try" hidden>✦ Try it</button>
+      <button class="b-chip b-full" data-act="video" hidden>▶ Video</button>
+      <button class="b-chip b-lesson" data-reader="lesson" title="A whole lesson on this (L)">📚 Make a lesson</button>
+      <form class="b-ask"><input name="q" placeholder="Ask about this…" autocomplete="off"><button class="b-send" title="Ask"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button></form>
+    </div>
+    <footer class="b-meta"></footer>
+  </aside>
+
+  <div id="big" class="big" hidden><video controls playsinline></video></div>
+  <input id="file" type="file" accept="application/pdf,.pdf" hidden>
+  <script type="module" src="read.js"></script>
+</body>
+</html>

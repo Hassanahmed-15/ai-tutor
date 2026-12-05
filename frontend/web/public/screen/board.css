@@ -87,6 +87,9 @@ button { font: inherit; color: var(--text); cursor: pointer; }
 .b-cap .later { color: rgba(255, 255, 255, 0.36); }
 /* the full words are kept (for copying and tests) but only shown when something went wrong */
 .b-text { display: none; }
+/* Words only (the PDF reader, when Aria decides a drawing would not help): her whole answer, to read. */
+.board.textmode .b-text:not(.error) { display: block; padding: 22px 26px 22px; font: 600 17px/1.55 var(--ui); color: #fff; max-height: 46vh; overflow-y: auto; }
+.board.textmode .b-cap { display: none; }
 .b-text.error { display: block; padding: 18px 24px 20px; font: 500 14px/1.45 var(--ui); color: #ffb4b4; }
 .board:not(.sketching) .b-slide[hidden] + .b-cap { padding-top: 18px; }
 

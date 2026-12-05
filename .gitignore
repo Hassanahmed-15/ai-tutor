@@ -71,6 +71,7 @@ frontend/web/.asset-build/
 # scripts/copy-pdf-worker.mjs — always sourced from the installed package version so it can
 # never drift from the pdfjs-dist build the client bundle actually loads.
 frontend/web/public/pdf.worker.min.mjs
+frontend/web/public/pdfjs/
 
 # Local database + auth secrets — never committed.
 frontend/web/drizzle/

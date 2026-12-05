@@ -1486,7 +1486,8 @@ html[data-reduced-motion="1"] *::after {
 }
 .home-right { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding: 0 10px; scrollbar-width: none; }
 .home-inner { width: 100%; max-width: 580px; margin: auto; padding: 12px 0; }
-.home-title { margin: 0; font-size: clamp(32px, min(4.3vw, 6vh), 60px); line-height: 1.04; font-weight: 800; letter-spacing: -.035em; color: var(--text); font-family: var(--font-body), system-ui, sans-serif; }
+/* Owner 2026-12-06: "a little down" — only the headline moves, nearer the ask box, away from the header's pills. */
+.home-title { position: relative; top: clamp(12px, 3vh, 28px); margin: 0; font-size: clamp(32px, min(4.3vw, 6vh), 60px); line-height: 1.04; font-weight: 800; letter-spacing: -.035em; color: var(--text); font-family: var(--font-body), system-ui, sans-serif; }
 .home-title em { font-style: normal; color: var(--accent); }
 
 /* Aria's stage (components/pages/AriaBot.tsx, variant="stage"). */
@@ -1589,6 +1590,32 @@ html[data-reduced-motion="1"] *::after {
 .home-shelf.is-four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .home-shelf.is-four .home-row { flex-direction: row; align-items: center; }
 .home-shelf.is-four .home-go { position: static; margin-left: auto; }
+/* THE PDF READER on the shelf (owner 2026-12-06: "make the PDF thing more prominent"): across both
+   columns, first, in the accent colour, with its own button. */
+.home-shelf .home-row.is-feature { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 14px; padding: 16px 16px 16px 18px;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 16%, var(--card-glass)), var(--card-glass) 70%); }
+.home-row.is-feature .home-ico { width: 46px; height: 46px; border-radius: 14px; background: var(--accent); color: #fff; box-shadow: 0 8px 18px -8px var(--accent); }
+.home-row.is-feature .home-rb b { display: inline-flex; align-items: center; gap: 8px; font-size: 1.06rem; }
+.home-new { padding: 2px 8px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 10.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.home-pdf-go { flex: none; margin-left: auto; height: 42px; padding: 0 18px; border-radius: 12px; background: var(--accent); color: #fff; font-weight: 700; font-size: 14px; white-space: nowrap; box-shadow: 0 8px 18px -8px var(--accent); transition: transform .15s, filter .15s; }
+.home-pdf-go:hover { filter: brightness(1.08); transform: translateY(-1px); }
+.home-pdf-go:disabled { opacity: .7; }
+/* Read PDF in the ask box: the one coloured pill in the row. */
+.home-pill.is-pdf { border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-weight: 700; }
+.home-pill.is-pdf:hover { background: var(--accent); color: #fff; }
+.home-pill.is-pdf, .home-pill.is-pdf .home-pill-label { white-space: nowrap; }
+.home-row .home-rb .home-new { color: #fff; font-size: 10.5px; line-height: 1.5; }
+/* The header's Read a PDF pill. */
+.home-pdf-pill { display: inline-flex; align-items: center; gap: 7px; height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--accent); font-weight: 700; font-size: 14px; white-space: nowrap; transition: background .15s, transform .15s; }
+.home-pdf-pill:hover, .home-pdf-pill.is-open { background: var(--accent); color: #fff; }
+@media (max-width: 600px) {
+  .home-shelf .home-row.is-feature { flex-wrap: wrap; }
+  .home-row.is-feature .home-rb { flex: 1 1 calc(100% - 64px); }
+  .home-pdf-go { width: 100%; margin-left: 0; }
+  .home-pdf-pill { height: 40px; padding: 0 12px; }
+}
 /* The ask box's Lesson / Practice questions switch. */
 /* Two equal halves and one thumb that slides between them (translateX 0 → 100%). */
 .home-mode {
@@ -1614,6 +1641,10 @@ html[data-reduced-motion="1"] *::after {
   .home-pill-label { display: none; }
   .home-pill, .home-ask button[aria-expanded] { padding: 0 9px; }
   .home-tools { gap: 6px; }
+}
+/* Read PDF keeps its word there (owner 2026-12-06: the PDF reader should stand out); only a very narrow box drops it. */
+@container (min-width: 431px) {
+  .home-pill.is-pdf .home-pill-label { display: inline; }
 }
 @container (max-width: 400px) {
   .home-tools { flex-wrap: wrap; row-gap: 8px; }

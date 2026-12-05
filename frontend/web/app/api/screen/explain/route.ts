@@ -1,5 +1,5 @@
 import { cleanText, dataImage, ndjson, runId, screenCaller, spendAs } from "@/lib/screen/common";
-import { explainMark, mockExplain } from "@/lib/screen/explain";
+import { explainMark, mockExplain, pdfMarkOf } from "@/lib/screen/explain";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,11 +17,15 @@ export async function POST(req: Request) {
   const question = cleanText(body.question, 300);
   // A follow-up carries what Aria already said about this mark, so she builds on it.
   const before = question ? cleanText(body.before, 1000) : "";
+  // From the PDF reader (public/screen/read.js): the PDF's own words under the mark, and "decide"
+  // lets Aria choose a drawing or words only.
+  const pdf = pdfMarkOf(body.pdf);
+  const decide = body.decide === true;
   return ndjson(req, async (send, signal) => {
     const run = runId();
     send({ t: "run", run });
     const started = Date.now();
-    const result = mock ? await mockExplain(send) : await spendAs(caller, "questions", () => explainMark({ crop, context, question, before, signal, send }));
+    const result = mock ? await mockExplain(send, { decide, pdf }) : await spendAs(caller, "questions", () => explainMark({ crop, context, question, before, pdf, decide, signal, send }));
     send({ t: "done", ...result, ms: Date.now() - started });
   });
 }
