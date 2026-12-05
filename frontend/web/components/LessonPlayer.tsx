@@ -67,6 +67,9 @@ import { Check, ChevronLeft, Download, Highlighter, Loader2, LogOut, Pause, Penc
 import { IconButton } from "@/components/classroom/IconButton";
 import { VoiceState, derivePhase, type VoicePhase } from "@/components/classroom/VoiceState";
 import { BoardAvatar, type AvatarLook, type BoardAvatarMode } from "@/components/avatar/BoardAvatar";
+import { preloadTutor } from "@/components/avatar/TutorAvatar";
+import { tutorFor, type TutorKey } from "@/lib/avatar/tutorFace";
+import { voiceChoice } from "@/lib/voiceChoice";
 import type { AvatarState } from "@/lib/avatar/face";
 import { isSuprnotesLessonInput } from "@/lib/suprnotes";
 import { sentenceIsGrounded, sourceVocabulary, splitSentences } from "@/lib/sourceGrounding";
@@ -3615,24 +3618,34 @@ export function LessonPlayer({
    * DotAvatar.tsx), who can fly over to point at what the board names; or, with localStorage
    * "aria.avatarLook" = "real", the photoreal head (components/avatar/AriaAvatar.tsx). Off by a tap,
    * pointing off by another, both remembered per browser. The ADHD track keeps its own drawn teacher.
+   *
+   * THE 3D TUTOR IS THE DEFAULT (owner, 2026-12-06): Hassan, Zara or Sana, the one that matches the
+   * lesson's teacher (Kai → Hassan, Zara → Zara, Aria → Sana; lib/avatar/tutorFace.ts), walks onto the
+   * board to stand beside what it names. "aria.avatarLook" = "dot" brings Dot back; a computer that
+   * cannot draw 3D gets Dot by itself.
    */
   const [avatarOn, setAvatarOn] = useState(true);
   const [avatarFlies, setAvatarFlies] = useState(true);
-  const [avatarLook, setAvatarLook] = useState<AvatarLook>("dot");
+  const [avatarLook, setAvatarLook] = useState<AvatarLook>("tutor");
+  const [tutorKey, setTutorKey] = useState<TutorKey>("sana");
   const [avatarUnavailable, setAvatarUnavailable] = useState(false);
   useEffect(() => {
     let remembered = true;
     let flies = true;
-    let look: AvatarLook = "dot";
+    let look: AvatarLook = "tutor";
     try {
       remembered = localStorage.getItem("aria.avatar") !== "off";
       flies = localStorage.getItem("aria.avatarFly") !== "off";
-      look = localStorage.getItem("aria.avatarLook") === "real" ? "real" : "dot";
+      const saved = localStorage.getItem("aria.avatarLook");
+      look = saved === "real" || saved === "dot" ? saved : "tutor";
     } catch { /* defaults */ }
+    const who = tutorFor(voiceChoice());
+    if (look === "tutor") preloadTutor(who);
     queueMicrotask(() => {
       if (!remembered) setAvatarOn(false);
       if (!flies) setAvatarFlies(false);
-      if (look !== "dot") setAvatarLook(look);
+      if (look !== "tutor") setAvatarLook(look);
+      setTutorKey(who);
     });
   }, []);
   const toggleAvatar = () => setAvatarOn((on) => {
@@ -4336,7 +4349,7 @@ export function LessonPlayer({
           avatarOn={showAvatar}
           onToggleAvatar={!avatarUnavailable && !adhd && !pdfWorkspace ? toggleAvatar : undefined}
           avatarFlies={avatarFlies}
-          onToggleAvatarFlies={showAvatar && avatarLook === "dot" ? toggleAvatarFlies : undefined}
+          onToggleAvatarFlies={showAvatar && avatarLook !== "real" ? toggleAvatarFlies : undefined}
           micOn={tutor.status === "live" && !tutor.muted}
           onToggleMic={() => {
             if (tutor.status === "live") tutor.toggleMute();
@@ -4422,7 +4435,7 @@ export function LessonPlayer({
         </header>}
 
         {showAvatar && !notesOpen && (
-          <BoardAvatar state={avatarState} mode={avatarMode} board={boardSurfaceRef} panel={askPanelRef} look={avatarLook} flies={avatarFlies && !canvasCardOpen} onUnavailable={() => setAvatarUnavailable(true)} />
+          <BoardAvatar state={avatarState} mode={avatarMode} board={boardSurfaceRef} panel={askPanelRef} look={avatarLook} tutor={tutorKey} flies={avatarFlies && !canvasCardOpen} onUnavailable={() => (avatarLook === "tutor" ? setAvatarLook("dot") : setAvatarUnavailable(true))} />
         )}
 
         {voiceBlocked && (

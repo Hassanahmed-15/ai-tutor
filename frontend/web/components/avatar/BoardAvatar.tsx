@@ -3,6 +3,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { AriaAvatar } from "./AriaAvatar";
 import { DotAvatar, type DotGaze } from "./DotAvatar";
+import { TutorAvatar, type TutorMotion } from "./TutorAvatar";
+import type { TutorKey } from "@/lib/avatar/tutorFace";
 import type { AvatarState } from "@/lib/avatar/face";
 import { arcPoint, beam, covers, distanceTo, FLIGHT_GAP_S, FLY_S, gazeAt, HOP_GAP_S, LINGER_S, parkingSpot, REACH, RETURN_S, union, type Pt, type Rect } from "@/lib/avatar/dotFlight";
 import { pointTarget, setDotPointer } from "@/lib/avatar/pointTarget";
@@ -25,9 +27,18 @@ import { restSpot } from "@/lib/canvas/renderFit";
  * canvas publishes its pen target (lib/avatar/pointTarget.ts) — Dot flies to stand BESIDE it and
  * points with her eyes and a thin beam; the board draws the ring or highlighter itself. Rules and
  * their sources: lib/avatar/dotFlight.ts. Reduced motion: she stays home and only looks.
+ *
+ * THE 3D TUTOR (look "tutor", owner 2026-12-06): Hassan, Zara or Sana, the one that matches the
+ * lesson's teacher (lib/avatar/tutorFace.ts). The same flights, but she WALKS onto the board: she
+ * stands beside what is named, turns to it and presents it, talks with her hands, and walks back to
+ * her corner (components/avatar/TutorAvatar.tsx reads where she is going from `motion`).
  */
 export type BoardAvatarMode = "board" | "beside-panel" | "pip";
-export type AvatarLook = "dot" | "real";
+export type AvatarLook = "dot" | "real" | "tutor";
+
+/** The tutor is a standing figure: her box at home (px) and the size she is measured as when parked. */
+const TUTOR_W = 152;
+const TUTOR_H = 256;
 
 /** Dot's size at home and while she is away pointing (px). */
 const HOME_PX = 164;
@@ -42,6 +53,7 @@ export function BoardAvatar({
   onUnavailable,
   look = "dot",
   flies = true,
+  tutor = "sana",
 }: {
   state: AvatarState;
   mode: BoardAvatarMode;
@@ -53,6 +65,8 @@ export function BoardAvatar({
   look?: AvatarLook;
   /** Dot may leave her corner to point at what the board names. */
   flies?: boolean;
+  /** Which 3D tutor, for look "tutor". */
+  tutor?: TutorKey;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ right: number; top?: number } | null>(null);
@@ -112,7 +126,7 @@ export function BoardAvatar({
       </div>
     );
   }
-  return <DotAtBoard anchorRef={ref} anchorClass={anchorClass} anchorStyle={anchorStyle} state={state} mode={mode} board={board} panel={panel} flies={flies} small={small} />;
+  return <DotAtBoard anchorRef={ref} anchorClass={anchorClass} anchorStyle={anchorStyle} state={state} mode={mode} board={board} panel={panel} flies={flies} small={small} tutor={look === "tutor" ? tutor : null} onUnavailable={onUnavailable} />;
 }
 
 type Phase = "home" | "fly" | "parked" | "return";
@@ -127,6 +141,8 @@ function DotAtBoard({
   panel,
   flies,
   small,
+  tutor,
+  onUnavailable,
 }: {
   anchorRef: RefObject<HTMLDivElement | null>;
   anchorClass: string;
@@ -137,8 +153,16 @@ function DotAtBoard({
   panel: RefObject<HTMLElement | null>;
   flies: boolean;
   small: boolean;
+  /** The 3D tutor instead of Dot (she walks where Dot flies). */
+  tutor: TutorKey | null;
+  onUnavailable?: () => void;
 }) {
   const flyerRef = useRef<HTMLDivElement>(null);
+  const motion = useRef<TutorMotion>({ walking: false, dir: 0, face: 0, atBoard: false });
+  // Sizes she is measured by: Dot is a 164 px ball; the tutor a standing figure (her height counts).
+  const isTutor = tutor !== null;
+  const HOME = isTutor ? (TUTOR_W + TUTOR_H) / 2 : HOME_PX;
+  const AWAY = isTutor ? TUTOR_H * AWAY_SCALE * 0.9 : HOME_PX * AWAY_SCALE;
   const beamRef = useRef<SVGSVGElement>(null);
   const gaze = useRef<DotGaze>(null);
   const [parked, setParked] = useState(false);
@@ -277,7 +301,7 @@ function DotAtBoard({
       // was covered by a spot beside the figure, so every frame she stepped aside to the same spot
       // and pulsed big-small-big (owner, 2026-10-21).
       const around = figure ? union(figure, target) : target;
-      return parkingSpot(around, HOME_PX * AWAY_SCALE, bounds, [...inkOn(root).filter(mine), ...figures.filter((r) => r !== figure)], near, cardsOn(root, bounds).filter(mine));
+      return parkingSpot(around, AWAY, bounds, [...inkOn(root).filter(mine), ...figures.filter((r) => r !== figure)], near, cardsOn(root, bounds).filter(mine));
     };
     const flyTo = (dest: Pt, now: number, target: Rect) => {
       from = pos ?? rest ?? homeCentre();
@@ -306,7 +330,7 @@ function DotAtBoard({
       const root = liveBoard(b);
       const area = rectOf(root);
       const busy = [...inkOn(root), ...cardsOn(root, area), ...figuresOn(root, area), ...uiOn(b)];
-      const spot = restSpot(raw, HOME_PX, { x: whole.x + 8, y: whole.y + 8, w: whole.w - 16, h: whole.h - 16 }, busy, AWAY_SCALE);
+      const spot = restSpot(raw, HOME, { x: whole.x + 8, y: whole.y + 8, w: whole.w - 16, h: whole.h - 16 }, busy, AWAY_SCALE);
       freeHome = spot.scale === 1 && spot.at.x === raw.x && spot.at.y === raw.y ? null : spot;
       return spot;
     };
@@ -346,7 +370,7 @@ function DotAtBoard({
       }
       if (t && pending && allowed && target) {
         pending = false;
-        if ((phase === "parked" || phase === "fly") && pos && !covers(pos, HOME_PX * AWAY_SCALE, target) && distanceTo(pos, target) < REACH) {
+        if ((phase === "parked" || phase === "fly") && pos && !covers(pos, AWAY, target) && distanceTo(pos, target) < REACH) {
           // She can point at it from where she stands: a new beam, not another flight.
           rel = { x: pos.x - (target.x + target.w / 2), y: pos.y - (target.y + target.h / 2) };
           if (phase === "fly") to = pos;
@@ -354,7 +378,7 @@ function DotAtBoard({
           const away = phase === "parked" || phase === "fly";
           // From her corner at most every FLIGHT_GAP_S; a hop while out at most every HOP_GAP_S,
           // unless she would be standing on the new target (she never covers what is named).
-          const due = away ? now - lastMove >= HOP_GAP_S || (pos !== null && covers(pos, HOME_PX * AWAY_SCALE, target)) : now - lastDepart >= FLIGHT_GAP_S;
+          const due = away ? now - lastMove >= HOP_GAP_S || (pos !== null && covers(pos, AWAY, target)) : now - lastDepart >= FLIGHT_GAP_S;
           const spot = due ? spotFor(target, pos ?? home, t.el) : null;
           if (!due) pending = true;
           if (spot) {
@@ -404,7 +428,7 @@ function DotAtBoard({
         scale = AWAY_SCALE;
         if (target && t?.key === key) {
           const want = { x: target.x + target.w / 2 + rel.x, y: target.y + target.h / 2 + rel.y };
-          if (covers(want, HOME_PX * AWAY_SCALE, target)) {
+          if (covers(want, AWAY, target)) {
             // The camera zoomed and her spot now covers the target: step aside.
             const spot = t ? spotFor(target, want, t.el) : null;
             // Only to somewhere new: stepping "aside" to the spot she already stands on restarted
@@ -439,7 +463,7 @@ function DotAtBoard({
       beamOn += ((showBeam ? 1 : 0) - beamOn) * Math.min(1, (nowMs - lastMs) / 90);
       lastMs = nowMs;
       const parent = svg.getBoundingClientRect();
-      const b = showBeam && target ? beam(at, (HOME_PX * AWAY_SCALE) / 2 - 10, target) : null;
+      const b = showBeam && target ? beam(at, (AWAY) / (isTutor ? 3 : 2) - 10, target) : null;
       if (b && beamOn > 0.02) {
         line.setAttribute("x1", (b.from.x - parent.left).toFixed(1));
         line.setAttribute("y1", (b.from.y - parent.top).toFixed(1));
@@ -450,6 +474,15 @@ function DotAtBoard({
         svg.style.opacity = beamOn.toFixed(2);
       } else svg.style.opacity = "0";
 
+      // What the 3D tutor does at this spot: walking (and which way), or showing (and on which side).
+      const walkTo = phase === "fly" ? to : phase === "return" ? home : null;
+      motion.current = {
+        walking: phase === "fly" || phase === "return",
+        dir: walkTo ? Math.sign(walkTo.x - at.x) : 0,
+        face: phase === "parked" && target ? Math.sign(target.x + target.w / 2 - at.x) : 0,
+        atBoard: phase === "parked",
+      };
+
       const nowParked = phase === "parked";
       if (nowParked !== wasParked) {
         wasParked = nowParked;
@@ -459,9 +492,9 @@ function DotAtBoard({
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [anchorRef, board, panel]);
+  }, [anchorRef, board, panel, HOME, AWAY, isTutor]);
 
-  const sizeClass = small ? "size-[6.5rem]" : "size-[10.25rem]";
+  const sizeClass = isTutor ? (small ? "h-[8.5rem] w-[5rem]" : "h-[16rem] w-[9.5rem]") : small ? "size-[6.5rem]" : "size-[10.25rem]";
   return (
     <>
       {/* The beam: a thin line of light from her to what she names, ending in a small dot. */}
@@ -471,7 +504,11 @@ function DotAtBoard({
       </svg>
       <div ref={anchorRef} className={anchorClass} style={anchorStyle}>
         <div ref={flyerRef} className={`${sizeClass} origin-center transition-[width,height,opacity] duration-500 ease-out will-change-transform`}>
-          <DotAvatar state={state} gaze={gaze} still={parked} className="h-full w-full drop-shadow-[0_6px_18px_var(--dot-shadow)]" />
+          {tutor ? (
+            <TutorAvatar tutor={tutor} state={state} motion={motion} onUnavailable={onUnavailable} className="h-full w-full drop-shadow-[0_8px_16px_rgba(0,0,0,0.45)]" />
+          ) : (
+            <DotAvatar state={state} gaze={gaze} still={parked} className="h-full w-full drop-shadow-[0_6px_18px_var(--dot-shadow)]" />
+          )}
         </div>
       </div>
     </>

@@ -1,5 +1,6 @@
 "use client";
 
+import { cueTutor } from "@/lib/avatar/tutorCue";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Compass, Crosshair, Eraser, LayoutGrid, Loader2, PenLine, Play, Sparkles, Volume2, VolumeX, X } from "lucide-react";
 import { directFocus, directInk, fitView, flightMs, unionRects, viewAt, type Shot, type View } from "@/lib/canvas/camera";
@@ -824,6 +825,7 @@ export function LessonCanvas({ panels, currentIndex, sentence, sentenceProgress,
         </div>
       )}
       {celebration > 0 && <Confetti key={celebration} seed={celebration} />}
+      {celebration > 0 && <TutorCheer key={`cheer-${celebration}`} />}
 
       {/* Camera controls: see the whole lesson, or go back to following Aria. */}
       <div className="absolute right-3 top-3 z-10 flex gap-2" onPointerDown={(e) => e.stopPropagation()}>
@@ -929,6 +931,8 @@ export function LessonCanvas({ panels, currentIndex, sentence, sentenceProgress,
             const rightTarget = interaction.options.find((x) => x.correct)?.target;
             if (interaction.mode === "tap" && rightTarget) setReactionPoint({ key: current.key, target: rightTarget, at: Date.now() });
             onSpeak(o.feedback);
+            // The 3D tutor scratches her head with the student (components/avatar/TutorAvatar.tsx).
+            cueTutor("wrong");
             onTellAria(`Asked "${interaction.question}", the student chose "${o.text}" (not correct). You told them: "${o.feedback}" The right answer is "${interaction.options.find((x) => x.correct)?.text ?? ""}".`);
             return o.feedback;
           }}
@@ -1872,3 +1876,9 @@ function SpringNumber({ value }: { value: number }) {
 }
 
 export type { PanelPlacement };
+
+/** A right answer (the confetti's moment): the 3D tutor gives a thumbs-up. Renders nothing. */
+function TutorCheer() {
+  useEffect(() => cueTutor("correct"), []);
+  return null;
+}
