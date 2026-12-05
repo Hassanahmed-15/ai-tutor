@@ -69,7 +69,6 @@ import { VoiceState, derivePhase, type VoicePhase } from "@/components/classroom
 import { BoardAvatar, type AvatarLook, type BoardAvatarMode } from "@/components/avatar/BoardAvatar";
 import { preloadTutor } from "@/components/avatar/TutorAvatar";
 import { tutorFor, type TutorKey } from "@/lib/avatar/tutorFace";
-import { voiceChoice } from "@/lib/voiceChoice";
 import type { AvatarState } from "@/lib/avatar/face";
 import { isSuprnotesLessonInput } from "@/lib/suprnotes";
 import { sentenceIsGrounded, sourceVocabulary, splitSentences } from "@/lib/sourceGrounding";

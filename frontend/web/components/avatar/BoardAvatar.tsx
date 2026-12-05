@@ -303,11 +303,65 @@ function DotAtBoard({
       const around = figure ? union(figure, target) : target;
       return parkingSpot(around, AWAY, bounds, [...inkOn(root).filter(mine), ...figures.filter((r) => r !== figure)], near, cardsOn(root, bounds).filter(mine));
     };
+    /*
+     * WHERE THE TUTOR LOOKS AND GOES (owner, 2026-12-06: "most of the time it doesn't move … the user's attention
+     * should be at the point where the teacher is teaching"). The pen only names a part on some sentences, so
+     * the 3D tutor also follows what the sentence being said has just put on the board: every mark carries the
+     * sentence that brings it (`data-s`), and the newest sentence's marks (not its heading) are what is being
+     * taught right now. A pen target always comes first. Dot keeps the pen's targets only.
+     */
+    type Focus = { el: Element; key: string; els: Element[] };
+    let sentenceFocus: Focus | null = null;
+    let sentenceCheckedAt = -1;
+    const newestMarks = (now: number): Focus | null => {
+      if (now - sentenceCheckedAt < 0.25) return sentenceFocus && sentenceFocus.el.isConnected ? sentenceFocus : null;
+      sentenceCheckedAt = now;
+      const b = board.current;
+      if (!b) return (sentenceFocus = null);
+      const root = liveBoard(b);
+      let best = -1;
+      let els: Element[] = [];
+      const nodes = root.querySelectorAll("[data-s]");
+      for (let i = 0; i < nodes.length && i < 600; i++) {
+        const n = nodes[i];
+        if (n.getAttribute("data-kind") === "heading" || n.parentElement?.closest("[data-s]")) continue;
+        const sv = Number(n.getAttribute("data-s"));
+        if (!Number.isFinite(sv) || sv < best) continue;
+        const r = n.getBoundingClientRect();
+        if (r.width < 3 || r.height < 3) continue;
+        if (sv > best) {
+          best = sv;
+          els = [];
+        }
+        els.push(n);
+      }
+      if (best < 0 || !els.length) return (sentenceFocus = null);
+      // Several marks from one sentence: all of them, unless together they fill much of the board (then the last).
+      const area = rectOf(root);
+      const all = els.map(rectOf).reduce((u, r) => union(u, r));
+      if (all.w * all.h > area.w * area.h * 0.4) els = [els[els.length - 1]];
+      const key = `s${best}-${els.length}-${(els[0] as HTMLElement).dataset?.mark ?? ""}`;
+      sentenceFocus = sentenceFocus?.key === key ? sentenceFocus : { el: els[0], key, els };
+      return sentenceFocus;
+    };
+    const focusRect = (f: { el: Element; els?: Element[] }): Rect => (f.els && f.els.length > 1 ? f.els.map(rectOf).reduce((u, r) => union(u, r)) : rectOf(f.el));
+
+    // A walk (the tutor) takes as long as the way is long, in a straight line; Dot's flight is a quick arc.
+    let travelS = FLY_S;
+    const walkSeconds = (a: Pt, b: Pt) => Math.max(0.6, Math.min(1.6, Math.hypot(b.x - a.x, b.y - a.y) / 650));
+    const along = (a: Pt, b: Pt, k: number): Pt => {
+      if (!isTutor) return arcPoint(a, b, k);
+      const t = Math.max(0, Math.min(1, k));
+      const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      return { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e };
+    };
+
     const flyTo = (dest: Pt, now: number, target: Rect) => {
       from = pos ?? rest ?? homeCentre();
       to = dest;
       rel = { x: dest.x - (target.x + target.w / 2), y: dest.y - (target.y + target.h / 2) };
       started = now;
+      travelS = isTutor ? walkSeconds(from, dest) : FLY_S;
       fromScale = shown;
       flightKey = key;
       phase = "fly";
@@ -357,8 +411,10 @@ function DotAtBoard({
         if (!free && Math.hypot(rest.x - spot.at.x, rest.y - spot.at.y) < 0.5 && Math.abs(restScale - 1) < 0.005) gliding = false;
       }
       const home = rest;
-      const t = pointTarget();
-      const target = t ? rectOf(t.el) : null;
+      const pen = pointTarget();
+      const t: { el: Element; key: string; els?: Element[] } | null = pen ?? (isTutor && modeRef.current === "board" ? newestMarks(now) : null);
+      const target = t ? focusRect(t) : null;
+      if (process.env.NODE_ENV !== "production" && isTutor) (window as unknown as { __tutorFocus?: unknown }).__tutorFocus = target ? { ...target, from: pen ? "pen" : "sentence", key: t?.key } : null;
       const allowed = fliesRef.current && modeRef.current === "board" && !reduced && target !== null && target.w > 0;
 
       // A new thing named — or one named while a hop was too soon, retried until she may go: she used
@@ -397,6 +453,7 @@ function DotAtBoard({
           if (now - lostAt > LINGER_S) {
             from = pos ?? home;
             started = now;
+            travelS = isTutor ? walkSeconds(from, home) : RETURN_S;
             phase = "return";
           }
         }
@@ -406,6 +463,7 @@ function DotAtBoard({
       if ((modeRef.current !== "board" || !fliesRef.current) && (phase === "fly" || phase === "parked")) {
         from = pos ?? home;
         started = now;
+        travelS = isTutor ? walkSeconds(from, home) : RETURN_S;
         phase = "return";
       }
 
@@ -415,8 +473,8 @@ function DotAtBoard({
         // The target may move under the camera mid-flight: aim at where her spot is now.
         // Only the target she set off for: a newer one waiting its turn would get the old offset.
         if (target && t?.key === key && key === flightKey) to = { x: target.x + target.w / 2 + rel.x, y: target.y + target.h / 2 + rel.y };
-        const k = (now - started) / FLY_S;
-        pos = arcPoint(from, to, k);
+        const k = (now - started) / travelS;
+        pos = along(from, to, k);
         // Shrinks from the size she had when she set off: a hop while out stays small, never a jump
         // back to her corner size.
         scale = fromScale - (fromScale - AWAY_SCALE) * Math.min(1, k * 1.4);
@@ -438,8 +496,8 @@ function DotAtBoard({
           } else pos = want;
         }
       } else if (phase === "return") {
-        const k = (now - started) / RETURN_S;
-        pos = arcPoint(from, home, k);
+        const k = (now - started) / travelS;
+        pos = along(from, home, k);
         scale = AWAY_SCALE + (restScale - AWAY_SCALE) * Math.min(1, k);
         if (k >= 1) {
           phase = "home";
