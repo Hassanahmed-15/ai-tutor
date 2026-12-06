@@ -36,6 +36,7 @@ import { toExamPlan } from "@/lib/planner/worksheet";
 import { planningItems, saveToChat } from "@/lib/chats/client";
 import { ChatsDrawer } from "@/components/chats/ChatsDrawer";
 import { ChatThread } from "@/components/chats/ChatThread";
+import { ChatsSidebar, SIDE_KEY } from "@/components/chats/ChatsSidebar";
 import { newChatId } from "@/lib/chats/types";
 
 /**
@@ -61,6 +62,16 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
   // SAVED CHATS (lib/chats, owner 2026-12-06): the list (like Claude's) and the chat reopened from it.
   const [chatsOpen, setChatsOpen] = useState(false);
   const [threadId, setThreadId] = useState<string | null>(null);
+  // The sidebar on wide screens (like Claude's): open unless the student folded it (remembered per browser).
+  const [sideOpen, setSideOpen] = useState(true);
+  useEffect(() => {
+    try { if (localStorage.getItem(SIDE_KEY) === "closed") queueMicrotask(() => setSideOpen(false)); } catch { /* open */ }
+  }, []);
+  const toggleSide = () => setSideOpen((o) => {
+    try { localStorage.setItem(SIDE_KEY, o ? "closed" : "open"); } catch { /* not remembered */ }
+    return !o;
+  });
+  const newLesson = () => { setChatsOpen(false); window.scrollTo({ top: 0, behavior: "smooth" }); briefRef.current?.focus(); };
   const [guideOpen, setGuideOpen] = useState(false);
   /** A link typed into the prompt box, handed to the YouTube launcher; `key` remounts it per hand-over. */
   const [videoHandOff, setVideoHandOff] = useState<{ url: string; key: number } | null>(null);
@@ -249,14 +260,17 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
 
   if (threadId && !chat) {
     return (
+      <div className={`has-side ${sideOpen ? "side-open" : "side-rail"} bg-[var(--page)]`}>
+      <ChatsSidebar open={sideOpen} onToggle={toggleSide} activeId={threadId} onOpen={(id) => setThreadId(id)} onNew={() => { setThreadId(null); queueMicrotask(newLesson); }} onLibrary={() => { setThreadId(null); setLibraryOpen(true); }} />
       <ChatThread
         key={threadId}
         chatId={threadId}
-        onBack={() => { setThreadId(null); setChatsOpen(true); }}
+        onBack={() => { setThreadId(null); if (window.innerWidth < 1100) setChatsOpen(true); }}
         onPlay={(lecture, opts) => { setPendingLecture({ ...lecture, mode: lecture.mode ?? "standard", chatId: opts.chatId, startIndex: opts.startIndex }); go("learn"); }}
         onPlan={(text) => { setThreadId(null); openChat({ mode: "lesson", text }); }}
         onPractice={practiceExamOn() ? (t) => { setThreadId(null); setPracticeTopic(t); } : undefined}
       />
+      </div>
     );
   }
   if (chat) {
@@ -293,7 +307,7 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
 
   return (
     <main
-      className="home-page relative flex flex-col"
+      className={`home-page relative flex flex-col${user ? ` has-side${sideOpen ? " side-open" : " side-rail"}` : ""}`}
       onDragEnter={(e) => { e.preventDefault(); dragDepth.current += 1; setDragging(true); }}
       onDragOver={(e) => e.preventDefault()}
       onDragLeave={() => { dragDepth.current -= 1; if (dragDepth.current <= 0) { dragDepth.current = 0; setDragging(false); } }}
@@ -325,8 +339,9 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
       />
 
       {/* z-20, one above the page below it, so the spend pill's breakdown opens over the content. */}
+      {user && <ChatsSidebar open={sideOpen} onToggle={toggleSide} onOpen={(id) => setThreadId(id)} onNew={newLesson} onLibrary={() => setLibraryOpen(true)} />}
       <header className="home-header relative z-20 flex items-center justify-between">
-        <span className="relative inline-flex items-center" aria-label="Aria">
+        <span className="home-brand relative inline-flex items-center" aria-label="Aria">
           <AriaMark size={34} label="Aria" />
         </span>
         <nav aria-label="Main" className="flex items-center gap-2.5">
@@ -334,9 +349,9 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
           {user && <ScreenMarkHelp />}
           {/* Owner 2026-12-06: no Read a PDF here — it is in the ask box and first on the Explore shelf. */}
           {/* Owner 2026-12-06: YouTube up here (Read PDF took its place in the ask box). A link pasted in the box opens it too. */}
-          {/* Every lesson's chat, kept (owner 2026-12-06: "like Claude"): first in the header. */}
+          {/* Every lesson's chat, kept (owner 2026-12-06: "like Claude"): the sidebar on wide screens, this door on narrow ones. */}
           {user && (
-            <button type="button" onClick={() => setChatsOpen(true)} aria-label="Chats: every lesson's chat" title="Your chats: every lesson, with everything you and Aria said" className={HEADER_PILL} data-chats-open="">
+            <button type="button" onClick={() => setChatsOpen(true)} aria-label="Chats: every lesson's chat" title="Your chats: every lesson, with everything you and Aria said" className={`${HEADER_PILL} home-chats-pill`} data-chats-open="">
               <MessageSquare aria-hidden="true" size={16} strokeWidth={1.8} /> <span className="text-[0.8125rem] font-medium">Chats</span>
             </button>
           )}
@@ -491,7 +506,7 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
         <ChatsDrawer
           onClose={() => setChatsOpen(false)}
           onOpen={(id) => { setChatsOpen(false); setThreadId(id); }}
-          onNew={() => { setChatsOpen(false); window.scrollTo({ top: 0, behavior: "smooth" }); briefRef.current?.focus(); }}
+          onNew={newLesson}
         />
       )}
       {libraryOpen && (
