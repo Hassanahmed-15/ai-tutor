@@ -53,6 +53,8 @@ import { ChatPlanner } from "@/components/planner/ChatPlanner";
 import { chatPlannerOn } from "@/components/planner/switch";
 import { WrapUpChat, type WrapUpSaved } from "@/components/wrapup/WrapUpChat";
 import { lectureParts, type WrapUpAction } from "@/lib/wrapup/wrapup";
+import { afterItems, chatOfLecture, lectureItem, saveToChat } from "@/lib/chats/client";
+import { newChatId } from "@/lib/chats/types";
 import { toBrief, toLearnerParts, toTeachingChoices, withFocusChoice, withFocusInBrief } from "@/lib/planner/worksheet";
 import { cardTeachingChoices } from "@/lib/planner/card";
 import { sanitizeBrief } from "@/lib/lessonIntent";
@@ -1261,6 +1263,16 @@ type BuildCost =
    * second run a no-op.
    */
   const briefHandledRef = useRef(false);
+  /*
+   * SAVED CHATS (lib/chats, owner 2026-12-06): every lesson has one saved chat. A lesson planned in the planning
+   * chat arrives with it (its questions already saved); any other lesson gets one when it starts; a Library replay
+   * finds the chat its lecture was planned in. The lecture's start, its end (or where it stopped) and the
+   * after-the-lecture chat are added to it.
+   */
+  const chatIdRef = useRef<string | null>(null);
+  const replayLectureIdRef = useRef<string | null>(null);
+  const chatLookupRef = useRef<Promise<void> | null>(null);
+  const chatLoggedRef = useRef(new Set<string>());
   const questionSkipsPickerRef = useRef(false);
   useEffect(() => {
     if (briefHandledRef.current) return;
@@ -1268,9 +1280,18 @@ type BuildCost =
     const savedLecture = takePendingLecture();
     if (savedLecture) {
       openSavedLecture(savedLecture);
+      replayLectureIdRef.current = savedLecture.lectureId || null;
+      chatIdRef.current = savedLecture.chatId ?? null;
+      // Watched again: its card in the lecture's chat, when it has one (a Library replay looks it up).
+      const logReplay = () => { if (chatIdRef.current) saveToChat(chatIdRef.current, { items: [lectureItem("started", savedLecture.topic, savedLecture.lectureId || null)] }); };
+      if (!chatIdRef.current && savedLecture.lectureId) {
+        chatLookupRef.current = chatOfLecture(savedLecture.lectureId).then((chat) => { if (chat && !chatIdRef.current) chatIdRef.current = chat.id; logReplay(); });
+      } else logReplay();
+      if (savedLecture.startIndex) setReplayStartIndex(Math.max(0, Math.min(savedLecture.startIndex, savedLecture.beats.length - 1)));
       return;
     }
     const brief = takePendingBrief();
+    chatIdRef.current = brief?.chatId ?? null;
     // Nothing handed over (a reload, a bookmark, a stray link): the front page is where a lesson
     // starts, so go there rather than show a second copy of it.
     if (!brief || (!brief.file && !brief.videoUrl && !brief.curriculum && !brief.captured && !brief.planned && !brief.topic?.trim())) {
@@ -4406,6 +4427,36 @@ type BuildCost =
    * (Back returns to the chat as it was); with the chat planner off, the typed planning cards as before.
    */
   const [followUpChat, setFollowUpChat] = useState<{ text: string; key: number } | null>(null);
+  const chatTitle = () => builtTopic || topic || "Lesson";
+  const ensureChatId = () => chatIdRef.current ?? (chatIdRef.current = newChatId());
+  // The lecture started: its card in the chat (once per lecture; a replay adds nothing).
+  useEffect(() => {
+    if (phase !== "teaching" || !progressiveSessionId) return;
+    const key = `start:${progressiveSessionId}`;
+    if (chatLoggedRef.current.has(key)) return;
+    chatLoggedRef.current.add(key);
+    const title = chatTitle();
+    saveToChat(ensureChatId(), { items: [lectureItem("started", title, progressiveSessionId)], lectureId: progressiveSessionId }, { title, topic: title });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, progressiveSessionId]);
+  /** The lecture ended (or stopped): its card and digest, once per ending, before anything said after it. */
+  function logLectureEnd(): string {
+    const id = ensureChatId();
+    const lectureId = progressiveSessionId ?? replayLectureIdRef.current;
+    const key = `end:${lectureId ?? chatTitle()}:${beats.length}:${stoppedAt ? stoppedAt.part : "all"}`;
+    if (!chatLoggedRef.current.has(key)) {
+      chatLoggedRef.current.add(key);
+      const title = chatTitle();
+      saveToChat(id, { items: [lectureItem(stoppedAt ? "stopped" : "finished", title, lectureId, stoppedAt)], parts: lectureParts(beats), ...(lectureId ? { lectureId } : {}) }, { title, topic: title });
+    }
+    return id;
+  }
+  /** The after-the-lecture chat, saved as it grows (a replay's chat is found first, so it is not made twice). */
+  function saveWrapUp(chat: WrapUpSaved) {
+    const send = () => saveToChat(logLectureEnd(), { items: afterItems(chat) });
+    if (chatLookupRef.current && !chatIdRef.current) void chatLookupRef.current.then(send, send);
+    else send();
+  }
   const wrapUpKept = useRef<{ lecture: string; chat: WrapUpSaved } | null>(null);
   function planFollowUp(request: string) {
     const subject = builtTopic || topic;
@@ -4819,7 +4870,7 @@ type BuildCost =
           onLesson={planFollowUp}
           notesPdf={notesPdf}
           saved={wrapUpKept.current?.lecture === lectureKey ? wrapUpKept.current.chat : undefined}
-          onSave={(chat) => { wrapUpKept.current = { lecture: lectureKey, chat }; }}
+          onSave={(chat) => { wrapUpKept.current = { lecture: lectureKey, chat }; saveWrapUp(chat); }}
         />
         {followUpChat && (
           <div className="fixed inset-0 z-50 flex h-[100dvh] flex-col bg-[var(--page)]">

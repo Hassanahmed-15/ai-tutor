@@ -484,6 +484,21 @@ export async function curriculumLessons(): Promise<Container> {
   return container;
 }
 
+/**
+ * SAVED CHATS (lib/chats): one per lesson, partitioned by student so their list and every read name the partition.
+ * Created on first use in the shared-throughput database, so it costs nothing extra.
+ */
+export const CHATS_CONTAINER = "chats";
+let chatsReady: Promise<Container> | null = null;
+export function chatsContainer(): Promise<Container> {
+  chatsReady ??= (async () => {
+    const { database } = await client().databases.createIfNotExists({ id: DATABASE_ID, throughput: SHARED_THROUGHPUT });
+    const { container } = await database.containers.createIfNotExists({ id: CHATS_CONTAINER, partitionKey: { paths: ["/userId"] } });
+    return container;
+  })().catch((e) => { chatsReady = null; throw e; });
+  return chatsReady;
+}
+
 export function knowledgeGraph(): Container {
   return client().database(DATABASE_ID).container(KNOWLEDGE_GRAPH_CONTAINER);
 }

@@ -9,7 +9,7 @@
  * the end screen's actions fits. The scripted steps are lib/wrapup/wrapup.ts; `turn` is injectable for the lab.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUp, Home, RotateCcw } from "lucide-react";
+import { ArrowLeft, ArrowUp, Home, RotateCcw } from "lucide-react";
 import { DotAvatar } from "@/components/avatar/DotAvatar";
 import { AriaText, OptionsPiece, ThinkingDots } from "@/components/planner/pieces";
 import { VoicePromptButton } from "@/components/upload/VoicePromptButton";
@@ -52,6 +52,13 @@ export type WrapUpChatProps = {
   /** The chat as it was (back from the practice sheet, a replay or a new lesson's Back): it carries on from there. */
   saved?: WrapUpSaved;
   onSave?: (kept: WrapUpSaved) => void;
+  /** A saved chat reopened (components/chats/ChatThread.tsx): her first words and chips instead of "did it make sense?". */
+  opening?: { text: string; options: WrapUpOption[] };
+  /** The chat so far (planning, the lecture's cards), above what is said now. */
+  before?: ReactNode;
+  /** The header: its title, and a Back on the left (default: none). */
+  title?: string;
+  onBack?: () => void;
 };
 
 /** The chat as kept between visits. */
@@ -63,12 +70,14 @@ let seq = 0;
 const nid = (p: string) => `${p}-${Date.now().toString(36)}-${++seq}`;
 const options = (question: string, opts: WrapUpOption[], allowOther = false): Extract<PlannerUi, { kind: "options" }> => ({ kind: "options", question, options: opts, allowOther });
 
-export function WrapUpChat({ ctx, onAction, onReplayFrom, onLesson, notesPdf, turn = defaultWrapUpTurn, saved, onSave }: WrapUpChatProps) {
+export function WrapUpChat({ ctx, onAction, onReplayFrom, onLesson, notesPdf, turn = defaultWrapUpTurn, saved, onSave, opening, before, title, onBack }: WrapUpChatProps) {
   const [teacherName, setTeacherName] = useState("Aria");
   useEffect(() => setTeacherName(teacherOf(voiceChoice()).name), []);
   const [messages, setMessages] = useState<Msg[]>(() => saved?.length
     ? saved.map((m) => ({ ...m, animate: false, revealed: true }))
-    : [{ id: nid("a"), role: "aria", text: openingLine(ctx), ui: options("Did everything make sense?", understoodOptions()), animate: true }]);
+    : opening
+      ? [{ id: nid("a"), role: "aria", text: opening.text, ui: opening.options.length ? options("What next?", opening.options, true) : undefined, animate: true }]
+      : [{ id: nid("a"), role: "aria", text: openingLine(ctx), ui: options("Did everything make sense?", understoodOptions()), animate: true }]);
   useEffect(() => {
     onSave?.(messages.map(({ id, role, text, ui }) => ({ id, role, text, ...(ui ? { ui } : {}) })));
   }, [messages, onSave]);
@@ -200,8 +209,12 @@ export function WrapUpChat({ ctx, onAction, onReplayFrom, onLesson, notesPdf, tu
   return (
     <div className="flex h-[100dvh] min-h-0 w-full flex-col bg-[var(--page)] text-[var(--text)]" data-wrapup-chat="">
       <header className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-3 py-2.5 sm:px-5">
-        <span className="w-[84px]" aria-hidden="true" />
-        <h1 className="flex-1 truncate text-center text-[0.95rem] font-semibold">{ctx.stoppedAt ? "Lecture stopped" : "Lecture complete"}</h1>
+        {onBack ? (
+          <button type="button" onClick={onBack} className="inline-flex w-[84px] items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[0.88rem] text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
+            <ArrowLeft size={16} aria-hidden="true" /> Chats
+          </button>
+        ) : <span className="w-[84px]" aria-hidden="true" />}
+        <h1 className="flex-1 truncate text-center text-[0.95rem] font-semibold">{title ?? (ctx.stoppedAt ? "Lecture stopped" : "Lecture complete")}</h1>
         <button type="button" onClick={() => onAction("home")} className="inline-flex w-[84px] items-center justify-end gap-1.5 rounded-full px-2.5 py-1.5 text-[0.88rem] text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]" data-end-home="">
           <Home size={15} aria-hidden="true" /> Home
         </button>
@@ -209,6 +222,7 @@ export function WrapUpChat({ ctx, onAction, onReplayFrom, onLesson, notesPdf, tu
 
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
         <div className="mx-auto flex w-full max-w-[720px] flex-col gap-6 px-4 pb-6 pt-6 sm:px-6" role="region" aria-label="After the lecture">
+          {before}
           {messages.map((m) => {
             if (m.role === "student") {
               return (

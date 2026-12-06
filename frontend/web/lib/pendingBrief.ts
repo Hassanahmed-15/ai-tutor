@@ -38,6 +38,8 @@ export type PendingBrief = {
    * build (strict). A file's parse is fetched from /api/planner/attach/[id].
    */
   planned?: PlannerResult;
+  /** The saved chat this lesson belongs to (lib/chats): its planning messages are already in it. */
+  chatId?: string;
 };
 
 export type PracticeMistake = {

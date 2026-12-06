@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, ArrowUp, BookOpen, CircleHelp, Gamepad2, GraduationCap, Paperclip, Smartphone, Waypoints, X } from "lucide-react";
+import { ArrowRight, ArrowUp, BookOpen, CircleHelp, Gamepad2, GraduationCap, MessageSquare, Paperclip, Smartphone, Waypoints, X } from "lucide-react";
 import type { PageName } from "@/components/hud/HudKit";
 import { setPendingBrief, type CapturedDocument } from "@/lib/pendingBrief";
 import { PhoneCapturePanel } from "@/components/upload/PhoneCapturePanel";
@@ -33,6 +33,10 @@ import { clearKeptChat, keptChat, keepChat } from "@/components/planner/keep";
 import { chatPlannerOn } from "@/components/planner/switch";
 import type { AttachInput, PlannerResult } from "@/components/planner/types";
 import { toExamPlan } from "@/lib/planner/worksheet";
+import { planningItems, saveToChat } from "@/lib/chats/client";
+import { ChatsDrawer } from "@/components/chats/ChatsDrawer";
+import { ChatThread } from "@/components/chats/ChatThread";
+import { newChatId } from "@/lib/chats/types";
 
 /**
  * A labelled header door (My map, Guide), drawn like `.home-round` but wide enough for its word. The word's size sits
@@ -54,6 +58,9 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
   const [topic, setTopic] = useState("");
   const [dragging, setDragging] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  // SAVED CHATS (lib/chats, owner 2026-12-06): the list (like Claude's) and the chat reopened from it.
+  const [chatsOpen, setChatsOpen] = useState(false);
+  const [threadId, setThreadId] = useState<string | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
   /** A link typed into the prompt box, handed to the YouTube launcher; `key` remounts it per hand-over. */
   const [videoHandOff, setVideoHandOff] = useState<{ url: string; key: number } | null>(null);
@@ -142,7 +149,12 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
       setPracticeSheet({ plan, subtopics: plan.subtopics, fromChat: true });
       return;
     }
-    setPendingBrief({ topic: result.slots.topic ?? "", file: null, planned: result });
+    // SAVED CHATS (lib/chats): the planning chat becomes this lesson's saved chat; the lesson adds to it from here.
+    const chatId = newChatId();
+    const kept = keptChat();
+    const title = result.slots.topic?.trim() || result.slots.request?.trim() || "Lesson";
+    saveToChat(chatId, { items: kept ? planningItems(kept.chat.messages) : [] }, { title, topic: title });
+    setPendingBrief({ topic: result.slots.topic ?? "", file: null, planned: result, chatId });
     go("learn");
   }
 
@@ -235,6 +247,18 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
     return () => window.removeEventListener("keydown", onKey);
   }, [libraryOpen]);
 
+  if (threadId && !chat) {
+    return (
+      <ChatThread
+        key={threadId}
+        chatId={threadId}
+        onBack={() => { setThreadId(null); setChatsOpen(true); }}
+        onPlay={(lecture, opts) => { setPendingLecture({ ...lecture, mode: lecture.mode ?? "standard", chatId: opts.chatId, startIndex: opts.startIndex }); go("learn"); }}
+        onPlan={(text) => { setThreadId(null); openChat({ mode: "lesson", text }); }}
+        onPractice={practiceExamOn() ? (t) => { setThreadId(null); setPracticeTopic(t); } : undefined}
+      />
+    );
+  }
   if (chat) {
     return (
       <div className="flex h-[100dvh] flex-col bg-[var(--page)]">
@@ -310,6 +334,12 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
           {user && <ScreenMarkHelp />}
           {/* Owner 2026-12-06: no Read a PDF here — it is in the ask box and first on the Explore shelf. */}
           {/* Owner 2026-12-06: YouTube up here (Read PDF took its place in the ask box). A link pasted in the box opens it too. */}
+          {/* Every lesson's chat, kept (owner 2026-12-06: "like Claude"): first in the header. */}
+          {user && (
+            <button type="button" onClick={() => setChatsOpen(true)} aria-label="Chats: every lesson's chat" title="Your chats: every lesson, with everything you and Aria said" className={HEADER_PILL} data-chats-open="">
+              <MessageSquare aria-hidden="true" size={16} strokeWidth={1.8} /> <span className="text-[0.8125rem] font-medium">Chats</span>
+            </button>
+          )}
           {user && <YouTubeLauncher key={videoHandOff?.key ?? 0} initialUrl={videoHandOff?.url} onStart={startWithVideo} label="YouTube" buttonClassName={HEADER_PILL} />}
           {/* Map and Guide say what they are (UX audit 2026-12-04: four unlabelled icons); theme and account stay icons. */}
           {user && (
@@ -457,6 +487,13 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
       {guideOpen && <GuideSheet onClose={() => setGuideOpen(false)} onTry={(t) => setTopic(t)} />}
 
       {/* THE LIBRARY SHEET: every lecture, on shelves by day, from the right. */}
+      {chatsOpen && (
+        <ChatsDrawer
+          onClose={() => setChatsOpen(false)}
+          onOpen={(id) => { setChatsOpen(false); setThreadId(id); }}
+          onNew={() => { setChatsOpen(false); window.scrollTo({ top: 0, behavior: "smooth" }); briefRef.current?.focus(); }}
+        />
+      )}
       {libraryOpen && (
         <>
           <button type="button" aria-label="Close the library" onClick={() => setLibraryOpen(false)} className="fixed inset-0 z-40 bg-[var(--scrim)]" />

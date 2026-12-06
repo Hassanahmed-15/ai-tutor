@@ -10,6 +10,9 @@ export type PendingLecture = {
   beats: Beat[];
   /** A video lecture's source, so its chat knows the video on replay (lib/lectureArchive.ts). */
   sourceDocument?: unknown;
+  /** Opened from a saved chat (lib/chats): the chat it carries on in, and the board to start from. */
+  chatId?: string;
+  startIndex?: number;
 };
 
 let pending: PendingLecture | null = null;
