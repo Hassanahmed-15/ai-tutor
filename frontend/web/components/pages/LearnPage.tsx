@@ -49,6 +49,10 @@ import { takePendingBrief, type CapturedDocument, type PracticeReview } from "@/
 import type { PlannerResult } from "@/lib/planner/types";
 import { GrowText } from "@/components/planning/GrowText";
 import { clearKeptChat } from "@/components/planner/keep";
+import { ChatPlanner } from "@/components/planner/ChatPlanner";
+import { chatPlannerOn } from "@/components/planner/switch";
+import { WrapUpChat, type WrapUpSaved } from "@/components/wrapup/WrapUpChat";
+import { lectureParts, type WrapUpAction } from "@/lib/wrapup/wrapup";
 import { toBrief, toLearnerParts, toTeachingChoices, withFocusChoice, withFocusInBrief } from "@/lib/planner/worksheet";
 import { cardTeachingChoices } from "@/lib/planner/card";
 import { sanitizeBrief } from "@/lib/lessonIntent";
@@ -4395,6 +4399,30 @@ type BuildCost =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reviewToTeach]);
 
+  /*
+   * AFTER THE LECTURE, A CHAT (owner, 2026-12-06): the standard lecture's end screen is a chat
+   * (components/wrapup/WrapUpChat.tsx) that asks whether it all made sense, offers the same choices as chips and
+   * answers what the student still wants to know. A new lesson it suggests opens the planning chat over it
+   * (Back returns to the chat as it was); with the chat planner off, the typed planning cards as before.
+   */
+  const [followUpChat, setFollowUpChat] = useState<{ text: string; key: number } | null>(null);
+  const wrapUpKept = useRef<{ lecture: string; chat: WrapUpSaved } | null>(null);
+  function planFollowUp(request: string) {
+    const subject = builtTopic || topic;
+    const text = subject && !request.toLowerCase().includes(subject.toLowerCase()) ? `${request} (I just finished a lesson on ${subject}.)` : request;
+    if (chatPlannerOn()) setFollowUpChat({ text, key: Date.now() });
+    else void startPlanning(request);
+  }
+  function wrapUpAction(action: WrapUpAction) {
+    if (action === "next") startNextCourseLesson();
+    else if (action === "practice") openPracticeSheet();
+    else if (action === "deeper") { if (chatPlannerOn()) planFollowUp(`Teach me ${builtTopic || topic} in depth`); else goDeeper(); }
+    else if (action === "replay") replayLecture();
+    else if (action === "mindmap") openMindMap();
+    else if (action === "summary") openLectureSummary();
+    else endLectureToHome();
+  }
+
   /** "Go deeper" from the end screen: a fresh, deeper lesson on the same subject. */
   function goDeeper() {
     const subject = builtTopic || topic;
@@ -4769,6 +4797,46 @@ type BuildCost =
 
   if (phase === "practice-sheet" && practiceSheet) {
     return <PracticeExam key={practiceSheet.plan.topic} topic={practiceSheet.plan.topic} preset={practiceSheet} go={go} onDone={() => setPhase("test-offer")} onReview={startPracticeReview} />;
+  }
+
+  if (phase === "test-offer" && clickableMindMap) {
+    const nextLesson = courseSeries && courseSeries.part < courseSeries.parts ? courseSeries : null;
+    // The chat kept is this lecture's only (a new lecture starts its own).
+    const lectureKey = `${builtTopic || topic}|${beats[0]?.id ?? ""}|${beats.length}`;
+    return (
+      <>
+        <WrapUpChat
+          ctx={{
+            topic: builtTopic || topic,
+            // Stopped early: only the parts the student saw.
+            parts: lectureParts(stoppedAt ? beats.slice(0, Math.max(1, stoppedAt.part)) : beats),
+            stoppedAt,
+            nextLabel: nextLesson ? `Next: Lesson ${nextLesson.part + 1} of ${nextLesson.parts}` : undefined,
+            can: { next: Boolean(nextLesson), practice: practiceExamOn() && beats.length > 0, deeper: Boolean(builtTopic || topic), replay: true, mindmap: lectureCompleted, summary: lectureCompleted, home: true },
+          }}
+          onAction={wrapUpAction}
+          onReplayFrom={replayLectureFrom}
+          onLesson={planFollowUp}
+          notesPdf={notesPdf}
+          saved={wrapUpKept.current?.lecture === lectureKey ? wrapUpKept.current.chat : undefined}
+          onSave={(chat) => { wrapUpKept.current = { lecture: lectureKey, chat }; }}
+        />
+        {followUpChat && (
+          <div className="fixed inset-0 z-50 flex h-[100dvh] flex-col bg-[var(--page)]">
+            <ChatPlanner
+              key={followUpChat.key}
+              mode="lesson"
+              initialText={followUpChat.text}
+              learner={profile?.learner ?? undefined}
+              onReady={(result) => { setFollowUpChat(null); void startFromChatPlan(result); }}
+              onExit={() => setFollowUpChat(null)}
+            />
+          </div>
+        )}
+        {summaryOverlay}
+        {mindMapOverlay}
+      </>
+    );
   }
 
   if (phase === "test-offer") {
