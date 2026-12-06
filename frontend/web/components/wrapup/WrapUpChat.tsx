@@ -71,8 +71,8 @@ const nid = (p: string) => `${p}-${Date.now().toString(36)}-${++seq}`;
 const options = (question: string, opts: WrapUpOption[], allowOther = false): Extract<PlannerUi, { kind: "options" }> => ({ kind: "options", question, options: opts, allowOther });
 
 export function WrapUpChat({ ctx, onAction, onReplayFrom, onLesson, notesPdf, turn = defaultWrapUpTurn, saved, onSave, opening, before, title, onBack }: WrapUpChatProps) {
-  const [teacherName, setTeacherName] = useState("Aria");
-  useEffect(() => setTeacherName(teacherOf(voiceChoice()).name), []);
+  // Shown only after a lecture or from the chats list (never in the first server render), so read at once.
+  const [teacherName] = useState(() => (typeof window === "undefined" ? "Aria" : teacherOf(voiceChoice()).name));
   const [messages, setMessages] = useState<Msg[]>(() => saved?.length
     ? saved.map((m) => ({ ...m, animate: false, revealed: true }))
     : opening
@@ -88,7 +88,7 @@ export function WrapUpChat({ ctx, onAction, onReplayFrom, onLesson, notesPdf, tu
   const textRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const live = useRef(messages);
-  live.current = messages;
+  useEffect(() => { live.current = messages; }, [messages]);
   const inflight = useRef<AbortController | null>(null);
   useEffect(() => () => inflight.current?.abort(), []);
 
