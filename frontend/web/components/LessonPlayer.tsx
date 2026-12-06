@@ -3622,6 +3622,11 @@ export function LessonPlayer({
    * lesson's teacher (Kai → Hassan, Zara → Zara, Aria → Sana; lib/avatar/tutorFace.ts), walks onto the
    * board to stand beside what it names. "aria.avatarLook" = "dot" brings Dot back; a computer that
    * cannot draw 3D gets Dot by itself.
+   *
+   * SHOWN UNLESS THE STUDENT HIDES HER (owner, 2026-12-06): every lesson shows her by default, PDF
+   * lectures included; the dock's "Hide" button is the student's choice, remembered per browser under
+   * a new key ("aria.avatarShown"), so an old "off" from the October experiments ("aria.avatar") no
+   * longer hides her for good.
    */
   const [avatarOn, setAvatarOn] = useState(true);
   const [avatarFlies, setAvatarFlies] = useState(true);
@@ -3633,7 +3638,7 @@ export function LessonPlayer({
     let flies = true;
     let look: AvatarLook = "tutor";
     try {
-      remembered = localStorage.getItem("aria.avatar") !== "off";
+      remembered = localStorage.getItem("aria.avatarShown") !== "off";
       flies = localStorage.getItem("aria.avatarFly") !== "off";
       const saved = localStorage.getItem("aria.avatarLook");
       look = saved === "real" || saved === "dot" ? saved : "tutor";
@@ -3648,7 +3653,7 @@ export function LessonPlayer({
     });
   }, []);
   const toggleAvatar = () => setAvatarOn((on) => {
-    try { localStorage.setItem("aria.avatar", on ? "off" : "on"); } catch { /* not remembered */ }
+    try { localStorage.setItem("aria.avatarShown", on ? "off" : "on"); } catch { /* not remembered */ }
     return !on;
   });
   const toggleAvatarFlies = () => setAvatarFlies((on) => {
@@ -3656,7 +3661,7 @@ export function LessonPlayer({
     return !on;
   });
   const avatarState: AvatarState = avatarStateFor(voicePhase, speaking || tutor.speaking);
-  const showAvatar = avatarOn && !avatarUnavailable && !adhd && !pdfWorkspace;
+  const showAvatar = avatarOn && !avatarUnavailable && !adhd;
   /*
    * HER FACE NEVER COVERS A QUESTION (components/avatar/BoardAvatar.tsx): beside the questions panel
    * while it is open, and a small picture in the board's corner while a question — a checkpoint, a
@@ -4346,7 +4351,7 @@ export function LessonPlayer({
           askOpen={askOpen}
           onToggleAsk={!chatInDock && !sidePanelAlways ? () => setAskOpen((open) => !open) : undefined}
           avatarOn={showAvatar}
-          onToggleAvatar={!avatarUnavailable && !adhd && !pdfWorkspace ? toggleAvatar : undefined}
+          onToggleAvatar={!avatarUnavailable && !adhd ? toggleAvatar : undefined}
           avatarFlies={avatarFlies}
           onToggleAvatarFlies={showAvatar && avatarLook !== "real" ? toggleAvatarFlies : undefined}
           micOn={tutor.status === "live" && !tutor.muted}
