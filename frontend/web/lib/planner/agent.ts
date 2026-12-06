@@ -18,8 +18,9 @@ import type { StudentCard } from "../studentCard";
 import type { IntakePart } from "../intake";
 import type { TeachingQuestion } from "../teachingQuestions";
 import type { PlanOptions } from "../practice/types";
-import { answerCard, answersOpenItem, cardUi, cleanCard, goalFromBrief, lessonCard, practiceCard, slotItem, withNewParts, withTeaching, type LessonCardSources } from "./card";
+import { answerCard, answersOpenItem, cardUi, cleanCard, cleanPartChecks, goalFromBrief, lessonCard, practiceCard, slotItem, withKnownFromChat, withNewParts, withoutStrictCheckFocus, withTeaching, type LessonCardSources } from "./card";
 import { curriculumInText } from "../lessonIntent";
+import { DIGEST_MAX } from "./attachments";
 import {
   EXCERPT_MAX,
   TEACHER_KEYS,
@@ -111,6 +112,7 @@ export function sanitizeAttachment(v: unknown): Attachment | null {
     ...(Number.isFinite(pageCount) && pageCount > 0 ? { pageCount } : {}),
     ...(text(v.title, 200) ? { title: text(v.title, 200) } : {}),
     ...(sections.length ? { sections } : {}),
+    ...(longText(v.digest, DIGEST_MAX) ? { digest: longText(v.digest, DIGEST_MAX) } : {}),
     ...(longText(v.excerpt, EXCERPT_MAX) ? { excerpt: longText(v.excerpt, EXCERPT_MAX) } : {}),
     ...(purpose ? { purpose } : {}),
   };
@@ -124,6 +126,8 @@ export function sanitizeTurnRequest(raw: unknown): PlannerTurnRequest {
   // The old card's queue (lib/planner/card.ts) round-trips through the browser; the model can never set it.
   const card = isRec(r.slots) ? cleanCard((r.slots as Rec).card) : undefined;
   if (card) slots.card = card;
+  const partChecks = isRec(r.slots) ? cleanPartChecks((r.slots as Rec).partChecks) : [];
+  if (partChecks.length) slots.partChecks = partChecks;
   const history = (Array.isArray(r.history) ? r.history : [])
     .filter(isRec)
     .map((h) => ({ role: h.role === "aria" ? ("aria" as const) : ("student" as const), text: longText(h.text, 1200) }))
@@ -216,7 +220,7 @@ HOW YOU TALK
 - 1 to 3 short sentences per reply, in plain English. Mirror the student's register: casual if they are casual, simple everyday words for a young student, precise terms for an advanced one. Always reply in English.
 - Ask ONE question at a time, and make it a thoughtful one that would change how this lesson is taught. A good question shows you have thought about the topic (where students usually get stuck, which part their goal needs most). Never a generic form question.
 - Never ask what the request, an attached file, the student's profile or an earlier answer already says. Infer it and set it silently; the student sees it in the plan strip and can change it.
-- Never mention plans, slots, tools, JSON or "must-haves" to the student. Never invent what an attached file contains: use its title, sections and excerpt only.
+- Never mention plans, slots, tools, JSON or "must-haves" to the student. Never invent what an attached file contains: use its title, sections, section-by-section lines and excerpt only.
 - If the student asks you something ("what does reference mean?"), answer it in a sentence, then carry on planning.
 
 HOW YOU WORK (tools)
@@ -236,18 +240,26 @@ const MODE_RULES: Record<PlannerMode, string> = {
   practice: `THIS IS A PRACTICE TEST (exam-style questions Aria writes and marks). Settle: topic, level/exam, goal (usually plain from their words; set it, do not ask unless unclear), how many questions (count, 3 to 15) and difficulty (easy/balanced/hard). Optional: styles (mcq, short, worked) and a time limit in minutes (null = untimed); focus = subtopics to test (a weak spot they name). Do NOT ask what they already know or which teacher: a test needs neither. An attached file is either example questions to copy the style of (set exampleAttachmentId) or material to test them on (set source with its scope); decide from their words and ask only when unclear.`,
 };
 
-function attachmentLines(attachments: Attachment[], slots: PlannerSlots): string {
+/**
+ * The files as the agent reads them, 6,000 characters in all: each file's digest first (every section, a line each:
+ * lib/planner/attachments.ts digestOf), then its opening word for word. Without a digest (a short file) the excerpt
+ * alone, up to 2,500 characters, as before.
+ */
+export function attachmentLines(attachments: Attachment[], slots: PlannerSlots): string {
   if (!attachments.length) return "ATTACHED FILES: none.";
   let room = 6000;
   const lines = attachments.map((a) => {
     const role = a.id === slots.exampleAttachmentId ? "example questions" : a.id === slots.source?.attachmentId ? "the source" : a.purpose ?? "role not said";
-    const excerpt = (a.excerpt ?? "").slice(0, Math.max(0, Math.min(2500, room)));
+    const digest = (a.digest ?? "").slice(0, Math.max(0, Math.min(DIGEST_MAX, room)));
+    room -= digest.length;
+    const excerpt = (a.excerpt ?? "").slice(0, Math.max(0, Math.min(digest ? 1500 : 2500, room)));
     room -= excerpt.length;
     return [
       `- id "${a.id}" · ${a.kind} "${a.name}"${a.pageCount ? ` · ${a.pageCount} page${a.pageCount === 1 ? "" : "s"}` : ""} · ${role}`,
       a.title ? `  title: ${a.title}` : "",
       a.sections?.length ? `  sections: ${a.sections.join(" | ")}` : "",
-      excerpt ? `  excerpt: ${excerpt.replace(/\n/g, "\n    ")}` : "",
+      digest ? `  section by section (the whole file):\n    ${digest.replace(/\n/g, "\n    ")}` : "",
+      excerpt ? `  ${digest ? "opening, word for word" : "excerpt"}: ${excerpt.replace(/\n/g, "\n    ")}` : "",
     ].filter(Boolean).join("\n");
   });
   return `ATTACHED FILES:\n${lines.join("\n")}`;
@@ -465,7 +477,13 @@ async function planTurn(raw: PlannerTurnRequest, deps: AgentDeps, ctx: TurnConte
   let slots = prefill(req.slots, attachments, req.message, ctx);
   let costUsd = 0;
   const studentWords = [req.slots.request ?? "", ...req.history.filter((h) => h.role === "student").map((h) => h.text), req.message.text].join("\n");
-  const settle = (s: PlannerSlots) => reconcileLevel(s, profileLevel(ctx.learnerCard), studentWords);
+  // A missed check's part leaves the focus once the file is to be taught strictly (lib/planner/card.ts).
+  // A lesson with parts to stress is never "a quick overview" (which keeps only four parts): "the rest just quickly"
+  // means the rest briefly, not the whole lesson short (e2e, 2026-12-06).
+  const settle = (s: PlannerSlots) => {
+    const settled = withoutStrictCheckFocus(reconcileLevel(s, profileLevel(ctx.learnerCard), studentWords));
+    return settled.focus?.length && settled.depth === "overview" ? { ...settled, depth: "balanced" as const } : settled;
+  };
   // What this message says, tapped chips included: a guessed must-have stands only when these words speak of it.
   const studentWordsNow = [req.message.text, ...(req.message.choice ?? [])].join(" ");
   let noSubject = false;
@@ -520,6 +538,7 @@ async function planTurn(raw: PlannerTurnRequest, deps: AgentDeps, ctx: TurnConte
     };
   };
   const readyNow = (reply: string) => {
+    slots = settle(slots);
     ready.slots = slots;
     ready.attachments = attachments;
     return finish(reply, { kind: "ready", summary: planSummary(slots, attachments) });
@@ -601,6 +620,8 @@ async function planTurn(raw: PlannerTurnRequest, deps: AgentDeps, ctx: TurnConte
     ]);
     costUsd += lesson.costUsd + teaching.costUsd;
     let card = lessonCard({ ...lesson.sources, topic });
+    // What they know was already asked in the chat (a file's own parts): no second parts question, but its checks.
+    if (slots.known) card = withKnownFromChat(card, slots.known);
     card = withTeaching(card, teaching.questions, ctx.teachers ?? TEACHER_KEYS, ctx.rememberedTeacher);
     slots = { ...slots, card };
     if (!slots.goal) {
@@ -657,6 +678,17 @@ async function planTurn(raw: PlannerTurnRequest, deps: AgentDeps, ctx: TurnConte
     return presentCard("", slots.source ? "Got it — every question will come from your pages." : "");
   }
 
+  // THE PARTS THEY SAID THEY KNOW ARE CHECKED (owner, 2026-12-06: "basic questions from that context, to get an idea
+  // of where the user is standing"): Aria's own "what do you know" chips came from topic_parts, whose checks were kept
+  // in `partChecks`. A card holding just those checks is queued; answerCard grades them, and a miss joins `focus`.
+  if (about === "known" && lockKnown && !slots.card && slots.partChecks?.length && slots.known && !slots.known.allNew) {
+    const checkCard = withKnownFromChat(lessonCard({ topic: slots.topic ?? slots.request ?? "", parts: slots.partChecks.map((p, i) => ({ id: `p${i}`, label: p.label, check: p.check })) }), slots.known);
+    const n = checkCard.pending.filter((i) => i.kind === "check").length;
+    if (n) {
+      slots = { ...slots, card: { ...checkCard, pending: checkCard.pending.filter((i) => i.kind === "check") } };
+      return presentCard("", n === 1 ? "Nice. One quick check on that." : `Nice. ${n} quick checks on those.`);
+    }
+  }
   if (src && slots.card?.pending.length && answersOpenItem(slots.card, req.message)) {
     // TYPED words at a step whose answer is a plan value ("5 easy questions, multiple choice only" at the topics step;
     // "make them a bit hard"): the model reads everything they say (QA 2026-11-29). Every step is still asked, as the
@@ -789,6 +821,9 @@ async function planTurn(raw: PlannerTurnRequest, deps: AgentDeps, ctx: TurnConte
             const got = await deps.topicParts(topic, { request: slots.request, slots, ...(source ? { attachment: source } : {}) });
             costUsd += got.costUsd || 0;
             parts = got.parts;
+            // Their checks are kept for next turn: a part the student ticks is checked (code, not the model).
+            const kept = got.parts.filter((p) => p.check).map((p) => ({ label: p.label, check: p.check! }));
+            if (kept.length) slots = { ...slots, partChecks: kept };
             out = { parts: got.parts.map((p) => ({ label: p.label, ...(p.about ? { about: p.about } : {}) })) };
           } catch {
             out = { parts: [], note: "The parts could not be written: ask in your own words whether it is all new to them." };

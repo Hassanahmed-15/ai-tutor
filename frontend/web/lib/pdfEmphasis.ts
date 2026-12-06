@@ -285,8 +285,11 @@ export function acceptEmphasisRewrite<T extends { title: string; caption?: strin
   const emphasised = taught.filter(Boolean).length;
   const reasons: string[] = [];
   if (emphasised * 2 < rows.length) reasons.push(`only ${emphasised} of ${rows.length} subtopics teach an emphasised part (at least ${Math.ceil(rows.length / 2)}, about two-thirds)`);
+  // Every emphasised item gets a subtopic — as many as the lesson has room for: four items in a four-part lesson
+  // cannot each have one and leave the rest any (e2e, 2026-12-06: two missed checks joined two asked parts).
   const untaught = items.filter((it) => !taught.includes(it));
-  if (untaught.length) reasons.push(`no subtopic teaches ${quoted(untaught)}`);
+  const room = Math.min(items.length, Math.ceil((rows.length * 2) / 3));
+  if (items.length - untaught.length < room) reasons.push(`no subtopic teaches ${quoted(untaught)}`);
   const mentioned = Array.isArray(obj?.mentionedOnly) ? (obj!.mentionedOnly as unknown[]).filter((m): m is string => typeof m === "string" && Boolean(m.trim())) : [];
   for (const m of mentioned) {
     const words = (m.toLowerCase().match(/[a-z]{4,}/g) ?? []);

@@ -622,6 +622,40 @@ export function toBrief(slots: PlannerSlots): LessonBrief {
   };
 }
 
+/**
+ * The brief with the plan's focus still in it. LearnPage lays the card's intent brief over toBrief, and the intent's
+ * own scope ("the whole topic") replaced toBrief's "stressing …": a focus — a part whose quick check was missed
+ * (lib/planner/card.ts) or one the student named — never reached a typed lesson's outline (2026-12-06). A question,
+ * chosen pages or a strict file keep their brief exactly.
+ */
+export function withFocusInBrief(brief: LessonBrief, slots: PlannerSlots): LessonBrief {
+  const scope = slots.source?.scope;
+  if (!slots.focus?.length || slots.source?.fidelity === "strict" || scope?.kind === "question" || scope?.kind === "pages" || brief.goal === "question") return brief;
+  const current = (brief.scope ?? "").trim();
+  const missing = slots.focus.filter((f) => !current.toLowerCase().includes(f.toLowerCase()));
+  if (!missing.length) return brief;
+  const base = current.replace(/[.\s]+$/, "") || "the whole topic";
+  return { ...brief, scope: /\bstressing\b/i.test(base) ? `${base}, ${missing.join(", ")}` : `${base}, stressing ${missing.join(", ")}` };
+}
+
+/**
+ * The teaching choices with the plan's focus in their "focus" answer ("Give more time to: …", lib/teachingQuestions.ts
+ * teachingLine; the lecture gives those parts a new part's boards). The card's own choices (cardTeachingChoices) never
+ * carried `focus`, so a missed check's part was lost on a typed lesson (2026-12-06). Strict: unchanged.
+ */
+export function withFocusChoice(choices: TeachingChoice[], slots: PlannerSlots): TeachingChoice[] {
+  if (!slots.focus?.length || slots.source?.fidelity === "strict") return choices;
+  const at = choices.findIndex((c) => c.kind === "focus");
+  if (at < 0) return [...choices, { kind: "focus", question: "Which parts should get more time?", answer: slots.focus.join(", "), values: slots.focus.slice(0, 5) }];
+  const had = choices[at];
+  const values = [...(had.values.length ? had.values : had.answer.split(/,\s*/).filter(Boolean))];
+  const before = values.length;
+  for (const f of slots.focus) if (!values.some((v) => sameLabel(v, f))) values.push(f);
+  if (values.length === before) return choices;
+  const merged: TeachingChoice = { ...had, answer: values.join(", "), values: values.slice(0, 5) };
+  return choices.map((c, i) => (i === at ? merged : c));
+}
+
 /** The parts and what the student knows of each, as lib/intake.ts profileFromIntake reads them. */
 export function toLearnerParts(slots: PlannerSlots): PartReading[] {
   const parts = slots.known?.parts ?? [];

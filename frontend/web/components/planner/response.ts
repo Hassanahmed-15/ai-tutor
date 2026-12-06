@@ -4,7 +4,7 @@
  * load"). The server already validates what it sends; this is the page's own guard, for a proxy's or an old server's
  * reply, and for a chat kept in sessionStorage by an older version. Pure: relative imports, so node --test loads it.
  */
-import { cleanCard } from "../../lib/planner/card";
+import { cleanCard, cleanPartChecks } from "../../lib/planner/card";
 import { cleanSlots } from "../../lib/planner/worksheet";
 import { CHIP_ABOUTS, type Attachment, type ChipAbout, type PlannerMode, type PlannerOption, type PlannerSlots, type PlannerTurnResponse, type PlannerUi } from "../../lib/planner/types";
 
@@ -68,6 +68,7 @@ function cleanAttachment(v: unknown): Attachment | null {
     ...(pageCount ? { pageCount } : {}),
     ...(str(v.title, 200) ? { title: str(v.title, 200) } : {}),
     ...(sections.length ? { sections } : {}),
+    ...(str(v.digest, 3000) ? { digest: str(v.digest, 3000) } : {}),
     ...(str(v.excerpt, 8000) ? { excerpt: str(v.excerpt, 8000) } : {}),
     ...(purpose ? { purpose } : {}),
   };
@@ -78,7 +79,9 @@ export function cleanPlannerSlots(v: unknown, mode: PlannerMode, fallback?: Plan
   if (!isRec(v)) return fallback ?? { mode };
   const slots = cleanSlots(v, { mode });
   const card = cleanCard(v.card);
-  return card ? { ...slots, card } : slots;
+  // The parts' checks Aria offered as chips (code-set) travel with the plan, so a ticked part is checked next turn.
+  const partChecks = cleanPartChecks(v.partChecks);
+  return { ...slots, ...(card ? { card } : {}), ...(partChecks.length ? { partChecks } : {}) };
 }
 
 /**

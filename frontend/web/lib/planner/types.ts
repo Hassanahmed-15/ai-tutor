@@ -15,6 +15,7 @@ export type Attachment = {
   pageCount?: number;
   title?: string;                // what the document is about (from parse)
   sections?: string[];           // its headings / parts, for the agent to talk about
+  digest?: string;               // ≤ 3000 chars: every section's heading + first sentence or two (lib/planner/attachments.ts digestOf)
   excerpt?: string;              // ≤ 4000 chars of its text, for the agent
   purpose?: "teach-from" | "example-questions" | "answers"; // what the student said it is for
 };
@@ -25,6 +26,9 @@ export type KnownPart = { label: string; status: "known" | "shaky" | "new" };
 
 export type PlannerSlots = {
   mode: PlannerMode;
+  /** The parts Aria offered as "what do you know" chips (topic_parts), with their basic checks: code-set only, so a
+   * part the student ticks is checked next turn (e2e 2026-12-06: those checks were written and thrown away). */
+  partChecks?: Array<{ label: string; check: { question: string; options: string[]; answer: number } }>;
   topic?: string;                // the subject's proper name
   request?: string;              // the student's own words, first message
   goal?: "understand" | "exam" | "homework" | "revise" | "curious";
@@ -77,6 +81,8 @@ export type PlanCard = {
   pending: CardItem[];
   /** The parts (with their checks) the card offered, for the checks that follow ticked parts. */
   parts?: Array<{ label: string; about?: string; check?: { question: string; options: string[]; answer: number } | null }>;
+  /** Parts whose quick check was missed (wrong or "Not sure"): taught in full and, unless strict, added to `focus`. */
+  missed?: string[];
   /** teaching question id → the labels picked (or the words typed), as lib/teachingQuestions.ts teachingChoices reads them. */
   teachingAnswers?: Record<string, string[]>;
   /** The teaching questions asked, as written (for teachingChoices). */

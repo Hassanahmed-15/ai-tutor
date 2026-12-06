@@ -58,11 +58,31 @@ function partsItem(parts: IntakePart[]): CardItem {
   };
 }
 
+/**
+ * WHAT THEY KNOW, ALREADY SAID IN THE CHAT (e2e, 2026-12-06: with a file attached, Aria asked "What do you know?"
+ * from the file's headings, then the card asked "Which parts have you met before?" again — and the parts the student
+ * ticked were never checked). The card's own parts question is dropped, and each part the student said they know
+ * that has a check gets it, at the front of the queue — as if they had ticked it on the card.
+ */
+export function withKnownFromChat(card: PlanCard, known: PlannerSlots["known"]): PlanCard {
+  if (!known || !card.pending.some((i) => i.kind === "parts")) return card;
+  const rest = card.pending.filter((i) => i.kind !== "parts");
+  const claimed = known.allNew ? [] : known.parts.filter((p) => p.status === "known").map((p) => p.label);
+  const asked = new Set(card.pending.filter((i) => i.kind === "check").map((i) => norm(i.part)));
+  const checks: CardItem[] = (card.parts ?? [])
+    .filter((p) => p.check && !asked.has(norm(p.label)) && claimed.some((c) => sameLabel(c, p.label)))
+    .slice(0, MAX_INTAKE_CHECKS)
+    .map((p, i) => ({ id: `check-chat-${i}`, kind: "check" as const, question: p.check!.question, part: p.label, answer: p.check!.answer, options: [...p.check!.options.map((label) => ({ label })), { label: NOT_SURE, description: "No problem: your tutor teaches it properly" }] }));
+  return { ...card, pending: [...checks, ...rest] };
+}
+
 /** A new meaning ("Which one?") rewrites the parts: the old parts question is replaced in place. */
 export function withNewParts(card: PlanCard, parts: IntakePart[], topic: string): PlanCard {
   const pending = card.pending.filter((i) => i.kind !== "parts" && i.kind !== "check");
   if (parts.length >= 2) pending.unshift(partsItem(parts));
-  return { ...card, topic, pending, parts: parts.map((p) => ({ label: p.label, ...(p.about ? { about: p.about } : {}), check: p.check })) };
+  const { missed: _missed, ...rest } = card;
+  void _missed;
+  return { ...rest, topic, pending, parts: parts.map((p) => ({ label: p.label, ...(p.about ? { about: p.about } : {}), check: p.check })) };
 }
 
 /** Are the teaching questions still to be written (the queue has reached them)? */
@@ -331,7 +351,20 @@ export function answerCard(slots: PlannerSlots, message: { text: string; choice?
       const outcome = gradeCheck({ id: item.id, label: item.part ?? "", check: { question: item.question, options, answer: item.answer ?? 0 } }, labels[0] ?? text);
       const status = outcome === "right" ? "known" : "shaky";
       s.known = { allNew: false, parts: (s.known?.parts ?? []).map((p) => (norm(p.label) === norm(item.part) ? { ...p, status } : p)) };
-      say = outcome === "right" ? "That's right." : outcome === "wrong" ? `Not quite: it's “${options[item.answer ?? 0]}”. I'll go over it.` : "No problem, I'll teach it properly.";
+      // A MISSED CHECK SHAPES THE LESSON (owner, 2026-12-06: "focus more on that if the user fails to answer it"): the
+      // part is taught in full (shaky, never the known part's one-line recap) and stressed — it joins `focus`, which
+      // the reference PDF's emphasis (lib/pdfEmphasis.ts) and a typed lesson's brief and teaching choices read.
+      let stressed = false;
+      if (outcome !== "right" && item.part) {
+        next = { ...next, missed: [...(next.missed ?? []).filter((m) => !sameLabel(m, item.part!)), item.part].slice(-MAX_INTAKE_CHECKS * 2) };
+        const focus = s.source?.fidelity === "strict" ? null : focusAfterMiss(s.focus, item.part, (card.parts ?? []).map((p) => p.label));
+        if (focus) {
+          s.focus = focus;
+          stressed = true;
+        }
+      }
+      const extra = stressed ? "I'll give that part extra time." : "I'll go over it.";
+      say = outcome === "right" ? "That's right." : outcome === "wrong" ? `Not quite: it's “${options[item.answer ?? 0]}”. ${extra}` : stressed ? "No problem, I'll teach it properly and give it extra time." : "No problem, I'll teach it properly.";
       break;
     }
     case "goal": {
@@ -403,6 +436,40 @@ function goalOf(answer: string): PlannerSlots["goal"] {
   return "understand";
 }
 
+/**
+ * At most this many focus items take a missed part: the reference emphasis (lib/pdfEmphasis.ts MAX_EMPHASIS) and the
+ * teaching choices (lib/teachingQuestions.ts teachingSettings) read five.
+ */
+export const CHECK_FOCUS_MAX = 5;
+
+/**
+ * The focus with a missed part added, or null when it is not added: already there, the focus is full, or it would
+ * then stress EVERY part of the lesson — emphasis is relative to the other parts, so stressing all is stressing none.
+ * (When every ticked part was missed but other parts are left, they are all added.)
+ */
+export function focusAfterMiss(focus: string[] | undefined, part: string, parts: string[]): string[] | null {
+  const list = focus ?? [];
+  const label = part.replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!label || list.some((f) => sameLabel(f, label)) || list.length >= CHECK_FOCUS_MAX) return null;
+  const next = [...list, label];
+  if (parts.length >= 1 && parts.every((p) => next.some((f) => sameLabel(f, p)))) return null;
+  return next;
+}
+
+/**
+ * Strict teaching never changes (owner): a missed check's part leaves `focus` once the file is to be taught strictly
+ * (fidelity may be settled after the checks). The part stays shaky. Everything else is returned as it was.
+ */
+export function withoutStrictCheckFocus(slots: PlannerSlots): PlannerSlots {
+  const missed = slots.card?.missed ?? [];
+  if (slots.source?.fidelity !== "strict" || !missed.length || !slots.focus?.length) return slots;
+  const focus = slots.focus.filter((f) => !missed.some((m) => sameLabel(m, f)));
+  if (focus.length === slots.focus.length) return slots;
+  const out: PlannerSlots = { ...slots, focus };
+  if (!focus.length) delete out.focus;
+  return out;
+}
+
 /** The intent's brief goal as the plan's goal (when no goal question was asked: the request said it). */
 export function goalFromBrief(brief: Record<string, unknown> | null | undefined): PlannerSlots["goal"] | undefined {
   const g = brief?.goal;
@@ -430,6 +497,24 @@ function cleanOptions(v: unknown): PlannerOption[] {
     const value = str(o.value, 200);
     return [{ label, ...(description ? { description } : {}), ...(value ? { value } : {}) }];
   });
+}
+
+/** `slots.partChecks` as it comes back from the browser: label + a well-formed check, at most 8 (the model never sets it). */
+export function cleanPartChecks(raw: unknown): NonNullable<PlannerSlots["partChecks"]> {
+  if (!Array.isArray(raw)) return [];
+  const out: NonNullable<PlannerSlots["partChecks"]> = [];
+  for (const r of raw) {
+    if (!r || typeof r !== "object") continue;
+    const { label, check } = r as { label?: unknown; check?: unknown };
+    const c = check && typeof check === "object" ? (check as { question?: unknown; options?: unknown; answer?: unknown }) : null;
+    if (typeof label !== "string" || !label.trim() || !c || typeof c.question !== "string" || !Array.isArray(c.options)) continue;
+    const options = c.options.filter((o): o is string => typeof o === "string" && Boolean(o.trim())).map((o) => o.slice(0, 120)).slice(0, 4);
+    const answer = Number(c.answer);
+    if (options.length < 2 || !Number.isInteger(answer) || answer < 0 || answer >= options.length) continue;
+    out.push({ label: label.slice(0, 160), check: { question: c.question.slice(0, 300), options, answer } });
+    if (out.length >= 8) break;
+  }
+  return out;
 }
 
 export function cleanCard(raw: unknown): PlanCard | undefined {
@@ -466,10 +551,12 @@ export function cleanCard(raw: unknown): PlanCard | undefined {
     ? raw.teaching.filter(isRec).slice(0, 8).flatMap((q) => (str(q.id, 60) && str(q.question, 400) ? [{ id: str(q.id, 60), kind: str(q.kind, 20) || "other", header: str(q.header, 40), question: str(q.question, 400), options: cleanOptions(q.options), ...(q.multi === true ? { multi: true } : {}) }] : []))
     : undefined;
   const goal = isRec(raw.goalExchange) && str(raw.goalExchange.question, 300) ? { question: str(raw.goalExchange.question, 300), answer: str(raw.goalExchange.answer, 400) } : undefined;
+  const missed = Array.isArray(raw.missed) ? raw.missed.map((m) => str(m, 160)).filter(Boolean).slice(0, MAX_INTAKE_CHECKS * 2) : [];
   return {
     topic: str(raw.topic, 200),
     pending,
     ...(parts.length ? { parts } : {}),
+    ...(missed.length ? { missed } : {}),
     teachingAnswers: answers,
     ...(teaching ? { teaching } : {}),
     ...(isRec(raw.brief) ? { brief: raw.brief } : {}),

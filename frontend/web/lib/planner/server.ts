@@ -8,6 +8,7 @@ import { writeIntakeParts } from "@/lib/intakeParts";
 import type { StudentCard } from "@/lib/studentCard";
 import { EXAMPLE_MARK, type AgentDeps, type AgentMessage, type Complete, type ReadExampleFn, type ToolSpec, type TopicPartsFn } from "./agent";
 import { EXCERPT_MAX } from "./worksheet";
+import { documentSummaryOf } from "./attachments";
 import type { Attachment, AttachmentParse } from "./types";
 
 /**
@@ -123,7 +124,9 @@ export function topicPartsFor(card: StudentCard | null): TopicPartsFn {
   return async (topic, { request, slots, attachment }) => {
     const scope = slots.source?.attachmentId === attachment?.id ? slots.source?.scope : undefined;
     const question = scope?.kind === "question";
-    const documentSummary = attachment ? [attachment.title ? `Title: ${attachment.title}` : "", attachment.sections?.length ? `Sections: ${attachment.sections.join("; ")}` : "", attachment.excerpt ?? ""].filter(Boolean).join("\n") || "(no readable content extracted)" : null;
+    // Title, sections, the digest of every section, then the opening (lib/planner/attachments.ts documentSummaryOf):
+    // the checks are written from the whole file, not only its first 6,000 characters.
+    const documentSummary = attachment ? documentSummaryOf(attachment) : null;
     return writeIntakeParts({
       topic,
       request: question && scope?.kind === "question" ? scope.text : request,

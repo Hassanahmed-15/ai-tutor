@@ -49,7 +49,7 @@ import { takePendingBrief, type CapturedDocument, type PracticeReview } from "@/
 import type { PlannerResult } from "@/lib/planner/types";
 import { GrowText } from "@/components/planning/GrowText";
 import { clearKeptChat } from "@/components/planner/keep";
-import { toBrief, toLearnerParts, toTeachingChoices } from "@/lib/planner/worksheet";
+import { toBrief, toLearnerParts, toTeachingChoices, withFocusChoice, withFocusInBrief } from "@/lib/planner/worksheet";
 import { cardTeachingChoices } from "@/lib/planner/card";
 import { sanitizeBrief } from "@/lib/lessonIntent";
 import { reviewFocus, reviewOutline } from "@/lib/practiceReview";
@@ -3131,8 +3131,10 @@ type BuildCost =
     if (slots.teacher) setVoiceChoice(slots.teacher);
     // The old card's questions asked in the chat (lib/planner/card.ts): its intent brief and teaching answers, as the
     // card handed them on; what the chat itself learned fills the rest.
-    briefRef.current = slots.card?.brief ? { ...toBrief(slots), ...sanitizeBrief(slots.card.brief) } : toBrief(slots);
-    teachingChoicesRef.current = cardTeachingChoices(slots.card) ?? toTeachingChoices(slots);
+    // The plan's focus (a part whose quick check was missed, or one they named) is kept in both: the card's brief and
+    // teaching answers never carried it (lib/planner/worksheet.ts withFocusInBrief / withFocusChoice; strict unchanged).
+    briefRef.current = withFocusInBrief(slots.card?.brief ? { ...toBrief(slots), ...sanitizeBrief(slots.card.brief) } : toBrief(slots), slots);
+    teachingChoicesRef.current = withFocusChoice(cardTeachingChoices(slots.card) ?? toTeachingChoices(slots), slots);
     // What to stress in an attached file taught as a reference, whole or on pages (none for a question or strict):
     // it reaches the PDF outline and lecture as `emphasis` (lib/pdfEmphasis.ts), which the PDF scope never carried.
     const studentLines = (planned.transcript ?? "").split(/\r?\n/).filter((l) => l.startsWith("Student: ")).map((l) => l.slice(9));

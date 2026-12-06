@@ -37,7 +37,10 @@ export const INTAKE_PROMPT = `You list the PARTS of a topic a student is about t
 {"parts": [{"label": string, "check": {"question": string, "options": [string, string, string], "answer": 0 | 1 | 2}}]}
 - 4 to 6 parts, in the order they should be learned: a part comes after the parts it needs. Together they cover the topic as the student asked for it, nothing wider.
 - "label": at most 5 words, in words THIS student already understands. A young student gets everyday words ("What plants need"), a university student the real terms ("Bias and variance"). A name, never a sentence or a question.
-- "check": the EASIEST question that shows whether the student has really met this part: recognising a basic fact, a word, or what something is. NEVER a "why" question, a scenario to reason about, a calculation or a definition to recite. At most 12 words. Three options of at most 6 words each: exactly one right, the other two plainly wrong to anyone who has met the basics. "answer" is the index of the right option.
+- "check": a BASIC check of ONE idea of that part, the kind anyone who has met the part even once would know: recognising what a key word means, what something is for, or the result of one obvious step. It shows where the student stands; it is never hard. A student who gets it right must never think "if I knew this, why would I watch the lesson?". NEVER a "why" puzzle, a scenario to reason through, a calculation of more than one step, a definition to recite, or a word the part itself is there to introduce.
+- "question": ONE plain question of at most 20 words, in everyday words, that says exactly what is asked and names what it is about, so it reads on its own: "For a linear relationship, what stays constant?". It must make sense WITHOUT the document in view: never a figure, page, table or example number, never "the document", "the text", "the passage", "shown" or "above".
+- Ask it straight: never "Which is NOT…", "EXCEPT", "true or false", "all of the above" or "none of the above".
+- "options": exactly THREE short options of at most 8 words each, clearly different from each other (never one inside another, never two that could both be defended): exactly one right, the other two plainly wrong to anyone who has met the basics. "answer" is the index of the right option. The app adds "Not sure" itself: never write it.
 - The right option must be TEXTBOOK-CORRECT and complete on its own, never vague or half true (not "high training accuracy" for overfitting, not "water" for what electrolysis breaks down).
 - Never give the answer away: the right option must not repeat a word of the part's label or of the question, and the question must not be answered by the topic's own name ("What is the process called?" is useless).
 - Plain words at the student's level. No dashes of any kind.`;
@@ -55,7 +58,10 @@ export function sanitizeIntake(raw: unknown): IntakePart[] {
     if (!label || seen.has(key)) continue;
     seen.add(key);
     const c = rec.check && typeof rec.check === "object" ? (rec.check as Record<string, unknown>) : null;
-    const options = Array.isArray(c?.options) ? (c!.options as unknown[]).filter((o): o is string => typeof o === "string" && o.trim().length > 0).map((o) => undash(o).trim().slice(0, 60)) : [];
+    const options = Array.isArray(c?.options) ? (c!.options as unknown[]).filter((o): o is string => typeof o === "string" && o.trim().length > 0).map((o) => undash(o).trim()) : [];
+    // A long option is refused, never cut ("…form primary cl" was shown in a test run, 2026-12-06): the check goes to
+    // the repair (lib/intakeParts.ts) or is dropped, and its part is offered unchecked.
+    if (options.some((o) => o.length > 70)) options.length = 0;
     const answer = typeof c?.answer === "number" ? Math.round(c.answer) : -1;
     const question = typeof c?.question === "string" ? undash(c.question).trim().slice(0, 140) : "";
     const valid = question && options.length >= 2 && options.length <= 4 && answer >= 0 && answer < options.length && new Set(options.map((o) => o.toLowerCase())).size === options.length;
@@ -93,6 +99,93 @@ function givesAway(right: string, context: string): boolean {
   return own.length > 0 && own.some((w) => seen.has(w));
 }
 const GENERIC = new Set(["what", "which", "when", "with", "that", "this", "does", "make", "used", "part", "thing", "have", "from", "into", "they", "their", "only", "more", "most"]);
+
+/* ── the check's own rules, in code (owner, 2026-12-06) ─────────────────────────────────────────────────── */
+
+/**
+ * WHAT A PLANNING CHECK MUST BE (owner, 2026-12-06): "basic level … should not be so hard that the user feels 'if I
+ * knew this, why would I watch the lecture'", and "clear to the user rather than vague and subtle". INTAKE_PROMPT asks
+ * for it; this is the part code can see. A check with any problem is dropped (the part simply gets no check):
+ *   - not three options, or the answer not one of them;
+ *   - a question of more than 20 words, an option of more than 8;
+ *   - negative wording ("Which is NOT…", EXCEPT, false, incorrect, never, "isn't");
+ *   - "all of the above" / "none of the above";
+ *   - needing the document in view: a figure/page/table/example number ("In Figure 5.11…"), "the document/text/
+ *     passage", "shown above";
+ *   - two options the same or one inside the other; an option of its own "Not sure";
+ *   - an option that is the question's own key term, word for word, or the part's own label;
+ *   - more than one number-crunching step (two arithmetic operations).
+ */
+export const CHECK_MAX_QUESTION_WORDS = 20;
+// The prompt asks for 8; code allows 10, so a clear option a little over is kept (e2e, 2026-12-06: a hashing file's
+// "open addressing" check was refused twice at 8 and its part went unchecked).
+export const CHECK_MAX_OPTION_WORDS = 10;
+const NEGATION = /\b(?:not|except|false|incorrect|untrue|never|neither|nor)\b|n['’]t\b/i;
+const ABOVE = /\b(?:all|none|both|neither) of (?:the )?(?:above|these|them|those)\b|\babove answers?\b/i;
+const DOC_REFS: RegExp[] = [
+  // "In Figure 5.11", "Table 3", "page 12", "Example 2", "Q3".
+  /\b(?:figures?|fig|tables?|pages?|pg|sections?|chapters?|examples?|exercises?|diagrams?|graphs?|equations?|eqn?|slides?|activit(?:y|ies)|questions?|q)\.?\s*\(?\d/i,
+  // "the document", "this passage", "the text" (but not "the page table", "the text editor").
+  /\b(?:the|this|that|these|your|my)\s+(?:document|passage|pdf|notes|extract|worksheet|handout|reading|chapter|slides?|pages?|figure|diagram|picture|image|photo|text|article|book|textbook|lesson|activity|excerpt)\b(?!\s+(?:table|tables|editor|box|file|fault|faults|size|frame|frames|field|number|message|replacement))/i,
+  /\b(?:shown|given|listed|named|mentioned|described|stated|pictured)\s+(?:above|below|here|earlier|in the)\b/i,
+  /\baccording to\b/i,
+];
+/** One arithmetic operation: a number on one side of an operator, or the operation's word. */
+const ARITHMETIC = /\d\s*[+\-−×*/÷^]\s*(?=[\d(a-z])|[a-z)]\s*[+\-−×*/÷^]\s*(?=\d)|\d\s*x\s*(?=\d)|\b(?:plus|minus|times|multiplied by|divided by|squared|cubed|square root of|percent of)\b|%\s*of\b/gi;
+
+const wordCount = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
+const core = (s: string) => norm(s).replace(/^(?:the|a|an)\s+/, "");
+const contentWords = (s: string) => new Set(core(s).split(" ").filter((w) => w.length >= 3 && !["the", "and", "for", "with", "its", "are", "was"].includes(w)));
+const within = (outer: string, inner: string) => Boolean(inner) && ` ${outer} `.includes(` ${inner} `);
+
+/** What is wrong with a planning check, in a few words each; empty when it is a good one. */
+export function checkProblems(check: IntakeCheck | null | undefined, label = ""): string[] {
+  if (!check) return ["no check"];
+  const problems: string[] = [];
+  const question = (check.question ?? "").trim();
+  const options = (check.options ?? []).map((o) => (o ?? "").trim());
+  if (!question) problems.push("no question");
+  if (options.length !== 3) problems.push(`${options.length} options (3 are asked for)`);
+  if (!Number.isInteger(check.answer) || check.answer < 0 || check.answer >= options.length || !options[check.answer]) problems.push("the answer is not one of the options");
+  if (wordCount(question) > CHECK_MAX_QUESTION_WORDS) problems.push(`question longer than ${CHECK_MAX_QUESTION_WORDS} words`);
+  if (options.some((o) => wordCount(o) > CHECK_MAX_OPTION_WORDS)) problems.push(`an option longer than ${CHECK_MAX_OPTION_WORDS} words`);
+  if (NEGATION.test(question)) problems.push("negative wording");
+  if ([question, ...options].some((t) => ABOVE.test(t))) problems.push("all/none of the above");
+  if ([question, ...options].some((t) => DOC_REFS.some((r) => r.test(t)))) problems.push("needs the document in view");
+  if (options.some((o) => /^(?:not sure|i don'?t know|no idea|unsure)$/i.test(o))) problems.push("writes its own \"Not sure\"");
+  const cores = options.map(core);
+  let overlap = false;
+  for (let i = 0; i < cores.length && !overlap; i++) {
+    for (let j = i + 1; j < cores.length && !overlap; j++) {
+      const a = cores[i];
+      const b = cores[j];
+      const wa = contentWords(options[i]);
+      const wb = contentWords(options[j]);
+      const sameWords = wa.size > 0 && wa.size === wb.size && [...wa].every((w) => wb.has(w));
+      if (a === b || within(a, b) || within(b, a) || sameWords) overlap = true;
+    }
+  }
+  if (overlap) problems.push("two options the same or overlapping");
+  const q = norm(question);
+  const lab = core(label);
+  if (cores.some((c) => c.length >= 4 && within(q, c))) problems.push("an option is the question's own words");
+  else if (lab && cores.some((c) => c === lab)) problems.push("an option is the part's own name");
+  if ((question.match(ARITHMETIC) ?? []).length >= 2) problems.push("more than one calculation step");
+  return problems;
+}
+
+/** The parts with every check that breaks the rules taken off (the part is still offered, unchecked), and what was dropped. */
+export function withValidChecks(parts: IntakePart[]): { parts: IntakePart[]; dropped: Array<{ label: string; question: string; problems: string[] }> } {
+  const dropped: Array<{ label: string; question: string; problems: string[] }> = [];
+  const out = parts.map((p) => {
+    if (!p.check) return p;
+    const problems = checkProblems(p.check, p.label);
+    if (!problems.length) return p;
+    dropped.push({ label: p.label, question: p.check.question, problems });
+    return { ...p, check: null };
+  });
+  return { parts: out, dropped };
+}
 
 /** The parts to check: those marked "I know this" that have a check, in teaching order, at most three. */
 export function checksToAsk(parts: IntakePart[], marks: Record<string, PartMark>, max = MAX_INTAKE_CHECKS): IntakePart[] {
