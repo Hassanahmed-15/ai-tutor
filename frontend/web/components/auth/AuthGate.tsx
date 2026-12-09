@@ -146,7 +146,10 @@ export function AuthGate({ children, audience = "student" }: { children: React.R
       if (!data.databaseConfigured) return setState("disabled");
       if (!data.user) return setState("anon");
       // A teacher's account opens the teacher app (they can still choose to use Aria as a student).
-      if (audience === "student" && (data.profile as { role?: string } | null)?.role === "teacher" && !asStudent()) {
+      // Only a teacher-only account: one that is ALSO a student (it did the student set-up) stays in the student app,
+      // with Teacher mode one tap away in the sidebar.
+      const studentToo = Boolean(data.user.onboarded) && !data.user.needsLearnerProfile;
+      if (audience === "student" && (data.profile as { role?: string } | null)?.role === "teacher" && !studentToo && !asStudent()) {
         window.location.replace("/teach");
         return;
       }

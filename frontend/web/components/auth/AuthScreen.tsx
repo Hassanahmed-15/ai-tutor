@@ -78,6 +78,8 @@ export function AuthScreen({
   initialMode = "signup",
   embedded = false,
   note,
+  titles,
+  loginNote,
 }: {
   onAuthenticated: () => void;
   initialMode?: "login" | "signup";
@@ -85,6 +87,10 @@ export function AuthScreen({
   embedded?: boolean;
   /** One line under the heading, e.g. the topic waiting to be taught once the account exists. */
   note?: string;
+  /** The headings, when the page is not the student app's (the teacher app's front door). */
+  titles?: { signup: string; login: string };
+  /** One line under the heading when signing in (default: the same `note`). */
+  loginNote?: string;
 }) {
   const [mode, setMode] = useState<"login" | "signup">(initialMode);
   const [email, setEmail] = useState("");
@@ -102,6 +108,9 @@ export function AuthScreen({
     return `${provider} ${PROVIDER_ERRORS[code] ?? PROVIDER_ERRORS.server}`;
   });
   const [busy, setBusy] = useState(false);
+  // Sign-up with an email that already has an account: offer to sign in with it, the email kept (a student adding
+  // Teacher mode to their account met only "already registered", 2026-12-10).
+  const [taken, setTaken] = useState(false);
   const [available, setAvailable] = useState<Record<ProviderId, boolean> | null>(null);
   const [leaving, setLeaving] = useState<ProviderId | null>(null);
 
@@ -153,6 +162,7 @@ export function AuthScreen({
         body: JSON.stringify(isSignup ? { email, username, password } : { email, password }),
       });
       const data = await res.json().catch(() => ({}));
+      setTaken(isSignup && res.status === 409 && /already registered/i.test(String(data.error ?? "")));
       if (!res.ok) throw new Error(data.error || "Something went wrong. Try again.");
       onAuthenticated();
     } catch (err) {
@@ -165,12 +175,12 @@ export function AuthScreen({
       <div className="relative z-10 w-full max-w-sm">
         <h1 className="flex flex-col items-center gap-4 text-center text-[1.375rem] font-semibold leading-tight tracking-[-0.01em] text-[var(--hud-text)]">
           <AriaMark size={44} />
-          {isSignup ? "Create your Aria account" : "Sign in to Aria"}
+          {isSignup ? titles?.signup ?? "Create your Aria account" : titles?.login ?? "Sign in to Aria"}
         </h1>
         {/* Over the welcome page, which already says what Aria is, only a waiting topic is named. */}
-        {(note || !embedded) && (
+        {((isSignup ? note : loginNote ?? note) || !embedded) && (
           <p className="mt-2 text-center text-[0.9375rem] text-[var(--hud-text-dim)]">
-            {note ?? "Your tutor that teaches on a board and answers out loud."}
+            {(isSignup ? note : loginNote ?? note) ?? "Your tutor that teaches on a board and answers out loud."}
           </p>
         )}
 
@@ -315,6 +325,11 @@ export function AuthScreen({
             <p role="alert" className="text-[0.82rem] leading-relaxed text-[var(--hud-danger)]">
               {error}
             </p>
+          )}
+          {taken && isSignup && (
+            <button type="button" onClick={() => { setMode("login"); setError(null); setTaken(false); setPassword(""); }} className="w-full rounded-[var(--radius)] border border-[var(--hud-line-strong)] px-4 py-2.5 text-[0.9rem] font-semibold text-[var(--hud-text)] hover:border-[var(--hud-cyan)]" data-auth-use-existing="">
+              Sign in with {email || "this email"}
+            </button>
           )}
 
           <button
