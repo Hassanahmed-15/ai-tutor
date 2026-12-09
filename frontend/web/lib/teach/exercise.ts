@@ -51,7 +51,7 @@ export async function writeLessonExercise(teacherId: string, session: Progressiv
 const SHAPE = `Each question is JSON: {"style":"mcq"|"short"|"worked","difficulty":"easy"|"medium"|"hard","subtopic":"...","stem":"...",
 "options":{"A":"..","B":"..","C":"..","D":".."} (mcq only),"parts":[{"label":"a","marks":2,"text":"..."}] (short/worked; one part with label "" if none),
 "scheme":{"answer":"B" (mcq only),"points":[{"label":"a","text":"what earns the mark","marks":1}],"working":["step 1","step 2"],"commonErrors":["..."]}}.
-Use $...$ for maths. "worked" = needs written working (answered on paper).`;
+Use $...$ for maths. "worked" = answered on paper with photos: ONLY when the answer needs a calculation's working shown or a drawing; a written explanation or a short answer is "short" (typed).`;
 
 async function json(system: string, user: string, maxTokens = 9000): Promise<{ value: unknown; costUsd: number }> {
   const model = plannerModel();
@@ -74,10 +74,10 @@ function examOf(teacherId: string, session: ProgressiveLectureSessionDoc, settin
 /** The teacher's own questions, used exactly as written: Aria only works out each one's mark scheme. */
 export async function readExactExercise(teacherId: string, session: ProgressiveLectureSessionDoc, settings: ExerciseSettings, uploaded: string): Promise<StoredExam> {
   const { value, costUsd } = await json(
-    `You turn a teacher's own question sheet into structured questions. Copy every question EXACTLY as the teacher wrote it: the same words, numbers, options and marks (keep the teacher's marks where printed). Do not add, drop, merge, reword or reorder questions. A diagram you cannot see: describe it in one bracketed line in the stem. Work out a correct mark scheme for each (the answer for multiple choice; for written answers the points that earn each mark and the working). Reply {"questions":[...]}.\n${SHAPE}`,
+    `You turn a teacher's own question sheet into structured questions. Copy every question EXACTLY as the teacher wrote it: the same words, numbers, options and marks (keep the teacher's marks where printed). Do not add, drop, merge, reword or reorder questions. A diagram you cannot see: describe it in one bracketed line in the stem. Work out a correct mark scheme for each (for multiple choice the key letter and, as the first point, one line saying why it is right; for written answers the points that earn each mark and the working). Each question once. Reply {"questions":[...]}.\n${SHAPE}`,
     `Lesson: ${session.topic}\n\nThe teacher's questions (read from their file):\n${uploaded.slice(0, 14000)}`,
   );
-  const questions = cleanQuestions(value, session.topic);
+  const questions = cleanQuestions(value, session.topic, { paperOnlyWhenAsked: true });
   if (!questions.length) throw new Error("No questions could be read from that file. Try a clearer photo or the PDF.");
   return examOf(teacherId, session, { ...settings, count: questions.length }, questions, costUsd);
 }

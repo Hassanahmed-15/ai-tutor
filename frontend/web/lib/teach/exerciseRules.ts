@@ -68,17 +68,28 @@ const int = (v: unknown, lo: number, hi: number, dflt: number) => { const n = Ma
  * engine's shape: ids q1…qN, an MCQ with four options and its key, parts that add up to the marks, and a mark scheme
  * the marker can use. A question that cannot be fixed is dropped; at most 15.
  */
-export function cleanQuestions(raw: unknown, topic: string): StoredQuestion[] {
+/** The question itself asks for working or a drawing on paper (the answer's FORM, never its subject). */
+export const ASKS_FOR_PAPER = /\b(show (all )?(your )?working|show your work|draw|sketch|construct|plot|label the diagram|complete the (diagram|graph|table)|on the grid|on graph paper)\b/i;
+
+/** `paperOnlyWhenAsked`: a teacher's own sheet — a written answer goes on paper only when the question asks for it. */
+export function cleanQuestions(raw: unknown, topic: string, rules: { paperOnlyWhenAsked?: boolean } = {}): StoredQuestion[] {
   const list = Array.isArray(raw) ? raw : raw && typeof raw === "object" && Array.isArray((raw as { questions?: unknown }).questions) ? (raw as { questions: unknown[] }).questions : [];
   const out: StoredQuestion[] = [];
+  const seen = new Set<string>();
   for (const item of list) {
     if (!item || typeof item !== "object" || out.length >= 15) continue;
     const q = item as Record<string, unknown>;
     const stem = str(q.stem, 2000);
     if (stem.length < 3) continue;
+    // The same question twice (a sheet read twice, a model repeating itself) is kept once.
+    const key = stem.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (seen.has(key)) continue;
+    seen.add(key);
     const opts = (q.options && typeof q.options === "object" ? q.options : null) as Record<string, unknown> | null;
     const optionsOk = opts && KEYS.every((k) => str(opts[k], 400));
-    const style: Style = q.style === "mcq" && optionsOk ? "mcq" : q.style === "worked" ? "worked" : optionsOk && q.style !== "short" ? "mcq" : "short";
+    const partsText = Array.isArray(q.parts) ? (q.parts as unknown[]).map((p) => (p && typeof p === "object" ? str((p as Record<string, unknown>).text, 1200) : "")).join(" ") : "";
+    const wantsPaper = q.style === "worked" && (!rules.paperOnlyWhenAsked || ASKS_FOR_PAPER.test(`${stem} ${partsText}`));
+    const style: Style = q.style === "mcq" && optionsOk ? "mcq" : wantsPaper ? "worked" : optionsOk && q.style !== "short" && q.style !== "worked" ? "mcq" : "short";
     const n = out.length + 1;
     const id = `q${n}`;
     const difficulty: Difficulty = q.difficulty === "easy" || q.difficulty === "hard" ? q.difficulty : "medium";
@@ -88,10 +99,13 @@ export function cleanQuestions(raw: unknown, topic: string): StoredQuestion[] {
     if (style === "mcq") {
       const answer = KEYS.find((k) => k === str(s.answer ?? q.answer, 2).toUpperCase());
       if (!answer) continue;
+      // The first point is the one-line reason the key is right (lib/practice/rules.ts markMcq reads it as "why").
+      const given = Array.isArray(s.points) ? (s.points as unknown[]).map((p) => (p && typeof p === "object" ? str((p as Record<string, unknown>).text, 600) : "")).find((t) => t && !/^[A-D]\.?$/i.test(t)) : "";
+      const why = given || working[0] || `${str(opts![answer], 400)} is the correct option.`;
       out.push({
         id, n, difficulty, style, marks: 1, subtopic: str(q.subtopic, 80) || topic, stem,
         options: { A: str(opts!.A, 400), B: str(opts!.B, 400), C: str(opts!.C, 400), D: str(opts!.D, 400) }, parts: [], answerOn: "screen",
-        scheme: { id, answer, points: [{ label: "", text: `${answer}`, marks: 1 }], working, commonErrors },
+        scheme: { id, answer, points: [{ label: "", text: why, marks: 1 }], working, commonErrors },
       });
       continue;
     }

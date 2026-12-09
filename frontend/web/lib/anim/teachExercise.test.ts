@@ -55,3 +55,19 @@ test("a sheet the teacher marks alone still shows what the student typed", () =>
   const r = finalResults({ answers: { q1: { choice: "B" }, q2: { text: "slot 9" } }, teacher: { q1: { awarded: 1 } } }, [{ id: "q1", marks: 1 }, { id: "q2", marks: 2 }]);
   assert.deepEqual(r.map((x) => x.studentAnswer), ["B", "slot 9"]);
 });
+
+test("the same question twice is kept once; an MCQ's first point is its reason, not the bare letter", () => {
+  const mcq = { style: "mcq", stem: "Which is NOT a collision method?", options: { A: "linear probing", B: "quadratic probing", C: "binary search", D: "double hashing" }, scheme: { answer: "C", points: [{ text: "C" }] } };
+  const qs = cleanQuestions({ questions: [mcq, { ...mcq, stem: "Which is NOT  a collision method ?" }] }, "Hashing");
+  assert.equal(qs.length, 1);
+  assert.equal(qs[0].scheme.points[0].text, "binary search is the correct option.");
+});
+
+test("a teacher's own sheet: a written answer goes on paper only when the question asks for working or a drawing", () => {
+  const raw = { questions: [
+    { style: "worked", stem: "In which slot does key 23 go?", parts: [{ label: "", marks: 1, text: "" }], scheme: { points: [{ text: "slot 2", marks: 1 }] } },
+    { style: "worked", stem: "Insert 15 and 22. Show your working.", parts: [{ label: "", marks: 3, text: "" }], scheme: { points: [{ text: "15→1, 22→2", marks: 3 }] } },
+  ] };
+  assert.deepEqual(cleanQuestions(raw, "Hashing", { paperOnlyWhenAsked: true }).map((q) => q.answerOn), ["screen", "paper"]);
+  assert.deepEqual(cleanQuestions(raw, "Hashing").map((q) => q.answerOn), ["paper", "paper"], "Aria's own sheets keep her choice");
+});

@@ -83,7 +83,7 @@ export function ExercisePanel({ lessonId, onChanged }: { lessonId: string; onCha
       </div>
       <ol className="min-h-0 flex-1 overflow-y-auto px-3 py-2" aria-label="Questions">
         {busy && <li className="mb-2 flex items-center gap-2 rounded-xl bg-[var(--accent-soft)] px-3 py-2 text-[0.85rem]"><Loader2 size={14} className="animate-spin" aria-hidden="true" /> {exercise.status === "writing" ? "Writing the questions… (about a minute)" : "Changing the questions…"}</li>}
-        {questions.map((q) => <QuestionRow key={q.id} q={q} disabled={busy} onRemove={() => void patch({ remove: q.id })} />)}
+        {questions.map((q) => <QuestionRow key={q.id} q={q} disabled={busy} onRemove={() => void patch({ remove: q.id })} onAnswerOn={(on) => void patch({ answerOn: { id: q.id, on } })} />)}
       </ol>
       <div className="border-t border-[var(--border)] px-3 pb-3 pt-2">
         {exercise.changes.slice(-3).map((c) => (
@@ -106,7 +106,7 @@ export function ExercisePanel({ lessonId, onChanged }: { lessonId: string; onCha
   );
 }
 
-function QuestionRow({ q, disabled, onRemove }: { q: StoredQuestion; disabled: boolean; onRemove: () => void }) {
+function QuestionRow({ q, disabled, onRemove, onAnswerOn }: { q: StoredQuestion; disabled: boolean; onRemove: () => void; onAnswerOn: (on: "screen" | "paper") => void }) {
   const [open, setOpen] = useState(false);
   return (
     <li className="group mb-2 rounded-xl border border-[var(--border)] bg-[var(--page)] px-3 py-2.5" data-exercise-question={q.id}>
@@ -119,9 +119,18 @@ function QuestionRow({ q, disabled, onRemove }: { q: StoredQuestion; disabled: b
         </div>
         <button type="button" onClick={onRemove} disabled={disabled} className="grid size-7 shrink-0 place-items-center rounded-md text-[var(--text-faint)] opacity-0 hover:text-[var(--danger)] group-hover:opacity-100 disabled:opacity-0" aria-label={`Remove question ${q.n}`} title="Remove"><Trash2 size={13} aria-hidden="true" /></button>
       </div>
-      <button type="button" onClick={() => setOpen((o) => !o)} className="mt-1.5 inline-flex items-center gap-1 text-[0.75rem] text-[var(--text-muted)] hover:text-[var(--text)]">
+      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+      {q.style !== "mcq" && (
+        <span className="inline-flex overflow-hidden rounded-full border border-[var(--border-strong)] text-[0.72rem]" role="group" aria-label={`How question ${q.n} is answered`}>
+          {(["screen", "paper"] as const).map((on) => (
+            <button key={on} type="button" disabled={disabled} aria-pressed={q.answerOn === on} onClick={() => q.answerOn !== on && onAnswerOn(on)} className={`px-2 py-0.5 ${q.answerOn === on ? "bg-[var(--accent)] text-[var(--accent-on)]" : "text-[var(--text-muted)] hover:text-[var(--text)]"}`} data-answer-on={on}>{on === "screen" ? "Typed" : "On paper"}</button>
+          ))}
+        </span>
+      )}
+      <button type="button" onClick={() => setOpen((o) => !o)} className="inline-flex items-center gap-1 text-[0.75rem] text-[var(--text-muted)] hover:text-[var(--text)]">
         <ChevronDown size={12} className={open ? "rotate-180" : ""} aria-hidden="true" /> {q.difficulty} · {q.marks} mark{q.marks === 1 ? "" : "s"} · {open ? "hide" : "show"} the answer
       </button>
+      </div>
       {open && (
         <div className="mt-1.5 rounded-lg bg-[var(--surface-2)] px-2.5 py-2 text-[0.8rem]">
           {q.scheme.answer && <p><b>Answer:</b> {q.scheme.answer}</p>}

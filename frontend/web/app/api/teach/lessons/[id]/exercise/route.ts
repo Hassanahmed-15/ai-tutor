@@ -59,7 +59,8 @@ export async function POST(req: Request, ctx: Ctx) {
   if (settings.source !== "lesson") {
     const att = typeof body?.attachmentId === "string" ? await getAttachment(body.attachmentId, me.id) : null;
     if (!att) return NextResponse.json({ error: "Add your questions first (a PDF or photos)." }, { status: 400 });
-    uploaded = [att.attachment.excerpt ?? "", att.parse.fullDocumentText || att.parse.ocrTranscript || ""].filter(Boolean).join("\n\n---\n\n");
+    // The sheet once: its own text where it has one (a PDF, typed notes), else Aria's reading of the photos.
+    uploaded = (att.parse.fullDocumentText || att.parse.ocrTranscript || att.attachment.excerpt || "").trim();
     if (!uploaded.trim()) return NextResponse.json({ error: "No questions could be read from that file." }, { status: 400 });
   }
   const now = new Date().toISOString();
@@ -94,6 +95,14 @@ export async function PATCH(req: Request, ctx: Ctx) {
   }
   const exam = await loadExam(ex.examId);
   if (!exam) return NextResponse.json({ error: "The exercise could not be found." }, { status: 404 });
+  // A written question answered typed or on paper (photos), the teacher's choice.
+  const flip = (body as { answerOn?: { id?: unknown; on?: unknown } } | null)?.answerOn;
+  if (flip && typeof flip.id === "string" && (flip.on === "paper" || flip.on === "screen")) {
+    const questions = exam.questions.map((q) => (q.id === flip.id && q.style !== "mcq" ? { ...q, style: flip.on === "paper" ? ("worked" as const) : ("short" as const), answerOn: flip.on as "paper" | "screen" } : q));
+    await saveExam({ ...exam, questions });
+    const saved = await setExercise(me.id, id, (e) => (e ? { ...e, updatedAt: new Date().toISOString() } : e));
+    return NextResponse.json({ exercise: saved?.exercise, questions });
+  }
   if (typeof body?.remove === "string") {
     const left = exam.questions.filter((q) => q.id !== body.remove).map((q, i) => ({ ...q, id: `q${i + 1}`, n: i + 1, scheme: { ...q.scheme, id: `q${i + 1}` } }));
     if (!left.length) return NextResponse.json({ error: "An exercise needs at least one question." }, { status: 400 });
