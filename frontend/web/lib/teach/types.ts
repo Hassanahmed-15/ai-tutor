@@ -1,3 +1,6 @@
+import type { LessonExercise, Marking } from "./exerciseRules";
+import type { StudentQuestion } from "../practice/types";
+
 /**
  * TEACHER MODE, PHASE 1 (owner brief 2026-12-09; memory teachers-mode). A teacher plans a lesson in the planning chat
  * (prompt, PDF, slides or phone photos; strictly from their pages or with Aria adding), watches it build in the Lesson
@@ -34,6 +37,8 @@ export type TeachLesson = {
   publishedAt?: string;
   /** Edited after it was last published: the link still has the old version until "Update the link". */
   changedSincePublish?: boolean;
+  /** Phase 2: the lesson's exercise sheet (lib/teach/exerciseRules.ts). */
+  exercise?: LessonExercise;
   createdAt: string;
   updatedAt: string;
 };
@@ -50,6 +55,8 @@ export type Share = {
   blobName: string;
   voice?: string;
   boardCount: number;
+  /** The exercise as published: a frozen copy of its questions (practice/exam/<examId>.json) and how it is marked. */
+  exercise?: { examId: string; marking: Marking; count: number };
   closed?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -74,7 +81,14 @@ export type ShareView = {
 
 export type ShareViewRow = Pick<ShareView, "studentId" | "name" | "email" | "openedAt" | "lastAt" | "opens" | "completed"> & { percent: number; boardsSeen: number; total: number };
 
-export type PublishedLesson = { title: string; teacherName: string; voice?: string; beats: unknown[] };
+export type PublishedLesson = {
+  title: string;
+  teacherName: string;
+  voice?: string;
+  beats: unknown[];
+  /** The exercise as students see it: no answers or schemes (lib/practice/rules.ts studentView). */
+  exercise?: { questions: StudentQuestion[]; marking: Marking; topic: string; level: string };
+};
 
 const ALPHABET = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 

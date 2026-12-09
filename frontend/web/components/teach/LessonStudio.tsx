@@ -12,6 +12,8 @@ import { ArrowLeft, ArrowUp, Check, Copy, Eye, EyeOff, Link2, Loader2, Play, Rot
 import { LessonPlayer } from "@/components/LessonPlayer";
 import type { Beat } from "@/lib/lessonContent";
 import type { Share, ShareViewRow, TeachLesson } from "@/lib/teach/types";
+import { ExercisePanel } from "./ExercisePanel";
+import { ClassPanel } from "./ClassPanel";
 
 type Snapshot = { beats: Beat[]; complete: boolean; plannedBeatCount: number; topic: string; error: string | null; status: string };
 type Data = { lesson: TeachLesson; share: Share | null; views: ShareViewRow[] };
@@ -25,7 +27,7 @@ export function LessonStudio({ id }: { id: string }) {
   const [playFrom, setPlayFrom] = useState({ index: 0, key: 0 });
   // The player starts talking as soon as it shows, so it shows only once the teacher asks to see the lesson.
   const [previewing, setPreviewing] = useState(false);
-  const [tab, setTab] = useState<"boards" | "students">("boards");
+  const [tab, setTab] = useState<"boards" | "exercise" | "students">("boards");
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -196,9 +198,9 @@ export function LessonStudio({ id }: { id: string }) {
         </div>
 
         <div className="flex border-b border-[var(--border)] px-2" role="tablist">
-          {(["boards", "students"] as const).map((t) => (
-            <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`flex-1 border-b-2 px-3 py-2.5 text-[0.88rem] font-semibold ${tab === t ? "border-[var(--accent)] text-[var(--text)]" : "border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"}`}>
-              {t === "boards" ? "Boards & changes" : <span className="inline-flex items-center gap-1.5"><Users size={14} aria-hidden="true" /> Students{data?.views.length ? ` (${data.views.length})` : ""}</span>}
+          {(["boards", "exercise", "students"] as const).map((t) => (
+            <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`flex-1 border-b-2 px-2 py-2.5 text-[0.85rem] font-semibold ${tab === t ? "border-[var(--accent)] text-[var(--text)]" : "border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"}`}>
+              {t === "boards" ? "Boards" : t === "exercise" ? "Exercise" : <span className="inline-flex items-center gap-1.5"><Users size={14} aria-hidden="true" /> Class{data?.views.length ? ` (${data.views.length})` : ""}</span>}
             </button>
           ))}
         </div>
@@ -249,8 +251,10 @@ export function LessonStudio({ id }: { id: string }) {
               </div>
             </div>
           </>
+        ) : tab === "exercise" ? (
+          <ExercisePanel lessonId={id} onChanged={() => void loadLesson().catch(() => undefined)} />
         ) : (
-          <Students views={data?.views ?? []} published={published} />
+          <ClassPanel lessonId={id} published={published} views={data?.views ?? []} hasExercise={Boolean(data?.share?.exercise || lesson?.exercise?.examId)} />
         )}
       </aside>
     </div>
@@ -269,26 +273,5 @@ function History({ lesson }: { lesson?: TeachLesson }) {
         </li>
       ))}
     </ul>
-  );
-}
-
-function Students({ views, published }: { views: ShareViewRow[]; published: boolean }) {
-  if (!published) return <p className="px-4 py-6 text-[0.9rem] text-[var(--text-muted)]">Generate the link and share it with your class. Everyone who opens it shows up here, with how much they watched.</p>;
-  if (!views.length) return <p className="px-4 py-6 text-[0.9rem] text-[var(--text-muted)]">No one has opened the link yet.</p>;
-  return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2" data-studio-students="">
-      <ul className="flex flex-col gap-1">
-        {views.map((v) => (
-          <li key={v.studentId} className="rounded-lg px-3 py-2 hover:bg-[var(--surface-2)]">
-            <div className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate text-[0.9rem] font-semibold">{v.name}</span>
-              <span className="text-[0.85rem] tabular-nums">{v.percent}%</span>
-            </div>
-            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[var(--surface-2)]"><div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${v.percent}%` }} /></div>
-            <p className="mt-1 truncate text-[0.75rem] text-[var(--text-muted)]">{v.email} · {v.boardsSeen} of {v.total} boards · {v.completed ? "finished" : `last seen ${new Date(v.lastAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`}{v.opens > 1 ? ` · opened ${v.opens}×` : ""}</p>
-          </li>
-        ))}
-      </ul>
-    </div>
   );
 }

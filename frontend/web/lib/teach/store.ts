@@ -1,7 +1,8 @@
 import "server-only";
 import { teachContainer } from "@/lib/db/cosmos";
-import { getJson, putJson } from "@/lib/capture/store";
+import { getFile, getJson, putFile, putJson } from "@/lib/capture/store";
 import { applyProgress, type PublishedLesson, type Share, type ShareView, type TeacherProfile, type TeachLesson } from "./types";
+import type { Submission } from "./exerciseRules";
 
 /**
  * Teacher mode's storage (lib/teach/types.ts). Lessons and the teacher's profile are read in the teacher's own
@@ -103,6 +104,42 @@ export async function recordProgress(shareId: string, studentId: string, report:
   }
   return null;
 }
+
+/* ── Phase 2: submissions and their photos ─────────────────────────────────────────────────────────────── */
+
+export async function getSubmission(shareId: string, studentId: string): Promise<Submission | null> {
+  const s = await read<Submission>("teach-shares", `sub-${studentId}`, shareId);
+  return s && s.kind === "submission" ? strip(s) : null;
+}
+
+export async function saveSubmission(sub: Submission): Promise<Submission> {
+  const c = await teachContainer("teach-shares");
+  await c.items.upsert(sub);
+  return sub;
+}
+
+export async function listSubmissions(shareId: string): Promise<Submission[]> {
+  const c = await teachContainer("teach-shares");
+  const { resources } = await c.items.query<Submission>({ query: "SELECT * FROM c WHERE c.shareId = @s AND c.kind = 'submission' ORDER BY c.submittedAt DESC", parameters: [{ name: "@s", value: shareId }] }, { partitionKey: shareId }).fetchAll();
+  return resources.map(strip);
+}
+
+const photoName = (shareId: string, studentId: string, n: number) => `shared/${shareId}/answers/${studentId.replace(/[^A-Za-z0-9_-]/g, "_")}/${n}.jpg`;
+
+/** A student's photos of their working, kept for the teacher (data URLs in, blob names out). */
+export async function keepPhotos(shareId: string, studentId: string, dataUrls: string[]): Promise<string[]> {
+  const names: string[] = [];
+  for (const [i, url] of dataUrls.slice(0, 10).entries()) {
+    const m = /^data:image\/(jpeg|png|webp);base64,(.+)$/.exec(url);
+    if (!m) continue;
+    const name = photoName(shareId, studentId, i + 1);
+    await putFile(name, Buffer.from(m[2], "base64"), `image/${m[1]}`);
+    names.push(name);
+  }
+  return names;
+}
+
+export const getPhoto = (name: string) => getFile(name);
 
 function strip<T extends object>(doc: T): T {
   const out = { ...doc } as Record<string, unknown>;

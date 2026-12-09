@@ -3,30 +3,58 @@
 /**
  * A TEACHER'S LESSON, FROM ITS LINK (/l/[shareId]; lib/teach). The student (signed in) sees who shared it, starts it,
  * and watches it in the real player in the teacher's voice; each board they reach, and the end, is sent to the
- * teacher's report. The teacher opening their own link sees a preview, not counted.
+ * teacher's report. Phase 2: the lesson's exercise — the practice paper (typed, or photos of their working), handed in
+ * once, marked by Aria or the teacher; the marks show here once released. The teacher's own visit is a preview.
  */
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, GraduationCap, Loader2, Play } from "lucide-react";
+import { CheckCircle2, ClipboardList, GraduationCap, Loader2, Play } from "lucide-react";
 import { LessonPlayer } from "@/components/LessonPlayer";
+import { ExamPaper, type Pages } from "@/components/practice/ExamPaper";
+import { ExamResults } from "@/components/practice/ExamResults";
+import type { Answers, ExamResult, StudentQuestion } from "@/components/practice/types";
 import { forceVoice } from "@/lib/voiceChoice";
 import type { Beat } from "@/lib/lessonContent";
 
-type Lesson = { shareId: string; title: string; teacherName: string; voice: string | null; beats: Beat[]; own: boolean };
+type Exercise = { questions: StudentQuestion[]; marking: "ai" | "teacher" | "ai-review"; topic: string; level: string };
+type SubStatus = "marking" | "to-review" | "to-mark" | "released" | "failed";
+type Lesson = { shareId: string; title: string; teacherName: string; voice: string | null; beats: Beat[]; own: boolean; exercise: Exercise | null; submission: { status: SubStatus } | null };
 
 export function SharedLesson({ shareId }: { shareId: string }) {
   const [lesson, setLesson] = useState<Lesson | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [phase, setPhase] = useState<"intro" | "watching" | "done">("intro");
+  const [phase, setPhase] = useState<"intro" | "watching" | "done" | "exercise" | "handed-in" | "results">("intro");
+  const [status, setStatus] = useState<SubStatus | null>(null);
+  const [result, setResult] = useState<ExamResult | null>(null);
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
   const sent = useRef(new Set<number>());
 
   useEffect(() => {
     fetch(`/api/l/${encodeURIComponent(shareId)}`, { cache: "no-store" })
       .then(async (r) => { const d = await r.json().catch(() => null); if (!r.ok) throw new Error(d?.error || "This lesson could not be opened."); return d as Lesson; })
-      .then((d) => { setLesson(d); forceVoice(d.voice); })
+      .then((d) => { setLesson(d); setStatus(d.submission?.status ?? null); forceVoice(d.voice); })
       .catch((e) => setError(e instanceof Error ? e.message : "This lesson could not be opened."));
     return () => forceVoice(null);
   }, [shareId]);
+
+  const loadResult = useCallback(async () => {
+    const r = await fetch(`/api/l/${encodeURIComponent(shareId)}/submission`, { cache: "no-store" });
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !d?.submission) return null;
+    setStatus(d.submission.status);
+    if (d.result) setResult(d.result);
+    return d.submission.status as SubStatus;
+  }, [shareId]);
+  // Handed in: checked until Aria has marked it (or the teacher released it).
+  useEffect(() => {
+    if (phase !== "handed-in") return;
+    const t = window.setInterval(async () => {
+      const s = await loadResult();
+      if (s === "released") setPhase("results");
+    }, 4000);
+    return () => window.clearInterval(t);
+  }, [phase, loadResult]);
 
   const report = (body: { index?: number; completed?: boolean }) => {
     if (!lesson || lesson.own) return;
@@ -36,6 +64,21 @@ export function SharedLesson({ shareId }: { shareId: string }) {
     if (sent.current.has(i)) return;
     sent.current.add(i);
     report({ index: i });
+  };
+  const handIn = async (answers: Answers, pages: Pages | null) => {
+    setSending(true);
+    setSendError(null);
+    try {
+      const r = await fetch(`/api/l/${encodeURIComponent(shareId)}/submit`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ answers, ...(pages?.documentId ? { documentId: pages.documentId } : {}), ...(pages?.images?.length ? { images: pages.images } : {}) }) });
+      const d = await r.json().catch(() => null);
+      if (!r.ok) throw new Error(d?.error || "Your answers could not be handed in. Please try again.");
+      setStatus(d.status);
+      setPhase("handed-in");
+    } catch (e) {
+      setSendError(e instanceof Error ? e.message : "Your answers could not be handed in.");
+    } finally {
+      setSending(false);
+    }
   };
 
   if (error) {
@@ -55,25 +98,65 @@ export function SharedLesson({ shareId }: { shareId: string }) {
       />
     );
   }
+  const ex = lesson.exercise;
+  if (phase === "exercise" && ex) {
+    return (
+      <div className="relative" data-shared-exercise="">
+        {(sending || sendError) && (
+          <div className="fixed inset-x-0 top-0 z-[80] flex justify-center p-3">
+            <p role={sendError ? "alert" : "status"} className="rounded-full bg-[var(--surface)] px-4 py-2 text-[0.9rem] shadow-lg">{sending ? "Handing in your answers…" : sendError}</p>
+          </div>
+        )}
+        <ExamPaper
+          plan={{ topic: ex.topic, level: ex.level, subtopics: [], count: ex.questions.length, mix: { easy: 0, medium: ex.questions.length, hard: 0 }, styles: ["mcq", "short", "worked"], minutes: null }}
+          questions={ex.questions}
+          minutes={null}
+          onSubmit={(answers, pages) => { if (!lesson.own) void handIn(answers, pages); else setPhase("done"); }}
+          onExit={() => setPhase(status ? "done" : "intro")}
+        />
+      </div>
+    );
+  }
+  if (phase === "results" && ex && result) {
+    // The practice results screen; its "explain my mistakes" and "new test" belong to practice mode, not a class link.
+    return (
+      <div className="[&_[data-explain-mistakes]]:hidden [&_[data-retry-missed]]:hidden">
+        <ExamResults topic={ex.topic} questions={ex.questions} result={result} onExplain={() => undefined} onRetry={() => undefined} onExit={() => setPhase("done")} />
+      </div>
+    );
+  }
 
+  const handedIn = Boolean(status);
+  const exerciseLine = !ex ? null : !handedIn ? `${ex.questions.length} question${ex.questions.length === 1 ? "" : "s"} from ${lesson.teacherName}` : status === "released" ? "Marked: see how you did" : status === "marking" ? "Handed in: Aria is marking it" : `Handed in: ${lesson.teacherName} will mark it`;
   return (
     <main className="grid min-h-[100dvh] place-items-center bg-[var(--page)] px-5 text-[var(--text)]" data-shared-lesson={phase}>
       <div className="w-full max-w-[520px] rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-7 text-center">
         {lesson.own && <p className="mb-4 rounded-xl bg-[var(--accent-soft)] px-3 py-2 text-[0.85rem]">Preview: this is what your students see. Your own views are not counted.</p>}
-        {phase === "done" ? <CheckCircle2 size={34} className="mx-auto text-[var(--accent)]" aria-hidden="true" /> : <GraduationCap size={34} className="mx-auto text-[var(--accent)]" aria-hidden="true" />}
-        <p className="mt-3 text-[0.9rem] text-[var(--text-muted)]">{phase === "done" ? "Well done! You watched" : `${lesson.teacherName} shared a lesson with you`}</p>
+        {phase === "done" || phase === "handed-in" ? <CheckCircle2 size={34} className="mx-auto text-[var(--accent)]" aria-hidden="true" /> : <GraduationCap size={34} className="mx-auto text-[var(--accent)]" aria-hidden="true" />}
+        <p className="mt-3 text-[0.9rem] text-[var(--text-muted)]">{phase === "handed-in" ? "Handed in!" : phase === "done" ? "Well done! You watched" : `${lesson.teacherName} shared a lesson with you`}</p>
         <h1 className="mt-1 text-[1.7rem] font-bold leading-tight">{lesson.title}</h1>
         <p className="mt-2 text-[0.9rem] text-[var(--text-muted)]">{lesson.beats.length} boards · taught by {lesson.teacherName}</p>
-        {phase === "done" ? (
-          <div className="mt-6 flex flex-col gap-2">
+        <div className="mt-6 flex flex-col gap-2">
+          {phase === "intro" ? (
+            <button type="button" onClick={() => setPhase("watching")} className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[var(--accent)] py-3 text-[1rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)]" data-shared-start="">
+              <Play size={17} aria-hidden="true" /> Start the lesson
+            </button>
+          ) : (
             <button type="button" onClick={() => setPhase("watching")} className="rounded-full border border-[var(--border-strong)] py-2.5 text-[0.95rem] hover:border-[var(--accent)]">Watch it again</button>
-            <Link href="/" className="rounded-full bg-[var(--accent)] py-2.5 text-[0.95rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)]">Go to Aria</Link>
-          </div>
-        ) : (
-          <button type="button" onClick={() => setPhase("watching")} className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-full bg-[var(--accent)] py-3 text-[1rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)]" data-shared-start="">
-            <Play size={17} aria-hidden="true" /> Start the lesson
-          </button>
-        )}
+          )}
+          {ex && (
+            <button
+              type="button"
+              disabled={handedIn && status !== "released"}
+              onClick={async () => { if (status === "released") { if (!result) await loadResult(); setPhase("results"); } else setPhase("exercise"); }}
+              className={`inline-flex w-full items-center justify-center gap-2 rounded-full py-3 text-[0.98rem] font-semibold disabled:opacity-60 ${phase === "intro" ? "border border-[var(--border-strong)] hover:border-[var(--accent)]" : "bg-[var(--accent)] text-[var(--accent-on)] hover:bg-[var(--accent-hover)]"}`}
+              data-shared-exercise-open=""
+            >
+              <ClipboardList size={17} aria-hidden="true" /> {handedIn ? exerciseLine : `Do the exercise · ${exerciseLine}`}
+            </button>
+          )}
+          {phase !== "intro" && <Link href="/" className="mt-1 text-[0.9rem] text-[var(--text-muted)] underline-offset-2 hover:underline">Go to Aria</Link>}
+        </div>
       </div>
     </main>
   );

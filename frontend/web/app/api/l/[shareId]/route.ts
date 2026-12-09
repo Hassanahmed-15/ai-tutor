@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { caller } from "@/lib/teach/server";
-import { getShare, publishedLesson, recordOpen } from "@/lib/teach/store";
+import { getShare, getSubmission, publishedLesson, recordOpen } from "@/lib/teach/store";
 import { isShareId } from "@/lib/teach/types";
 
 /**
@@ -20,5 +20,6 @@ export async function GET(_req: Request, { params }: { params: Promise<{ shareId
   if (!lesson) return NextResponse.json({ error: "This lesson could not be loaded." }, { status: 502 });
   const own = me.id === share.teacherId;
   if (!own) await recordOpen(shareId, me, lesson.beats.length).catch((e) => console.warn("[teach] open not recorded:", e));
-  return NextResponse.json({ shareId, title: lesson.title, teacherName: lesson.teacherName, voice: lesson.voice ?? null, beats: lesson.beats, own });
+  const sub = lesson.exercise && !own ? await getSubmission(shareId, me.id).catch(() => null) : null;
+  return NextResponse.json({ shareId, title: lesson.title, teacherName: lesson.teacherName, voice: lesson.voice ?? null, beats: lesson.beats, own, exercise: lesson.exercise ?? null, submission: sub ? { status: sub.status, submittedAt: sub.submittedAt } : null });
 }
