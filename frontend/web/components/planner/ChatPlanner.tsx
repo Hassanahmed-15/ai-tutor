@@ -97,6 +97,8 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState<PendingUpload | null>(null);
   const [cardUpload, setCardUpload] = useState<PendingUpload | null>(null);
+  /** The file the chat opened with, for "Try again" if reading it failed (owner 2026-12-10: the chat stayed blank). */
+  const firstFile = useRef<{ input: AttachInput; text: string } | null>(null);
   const [phone, setPhone] = useState<null | "composer" | "card">(null);
   const [announce, setAnnounce] = useState("");
   const [voice, setVoice] = useState<string | null>(null);
@@ -246,7 +248,7 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
       // The words typed beside the home page's file go WITH it (QA 2026-11-29: they sat unsent in the box).
       const input = initialAttachment as AttachInput;
       if (input instanceof File && isPhotoFile(input)) setReview({ files: [input], target: "card", opts: { text }, first: true });
-      else void upload(input, "card", undefined, { text });
+      else { firstFile.current = { input, text }; void upload(input, "card", undefined, { text }); }
     } else if (text) {
       send({ text }, text);
     } else {
@@ -442,6 +444,29 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
               </div>
             );
           })}
+          {/* THE FILE THE CHAT OPENED WITH, while it is read (owner 2026-12-10: a PDF sent from the home page opened an
+              empty chat for 10 s or more, and a file that failed to read left it blank for good). */}
+          {!messages.length && cardUpload && (
+            <div className="flex flex-col items-end gap-1.5" data-planner-first-file="">
+              <div className="w-full max-w-[300px]"><AttachmentChip upload={cardUpload} /></div>
+            </div>
+          )}
+          {!messages.length && cardUpload && !cardUpload.error && !busy && (
+            <div className="flex items-start gap-3" data-planner-reading="">
+              <span className="hidden w-9 shrink-0 sm:block"><AriaFace thinking /></span>
+              <div>
+                <p className="mb-1 text-[0.78rem] font-semibold text-[var(--text-muted)]">{teacher.name}</p>
+                <p className="flex items-center gap-2 text-[0.95rem] text-[var(--text-muted)]"><ThinkingDots name={teacher.name} /> Reading your file…</p>
+              </div>
+            </div>
+          )}
+          {!messages.length && cardUpload?.error && (
+            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--danger)] px-4 py-3 text-[0.9rem]" data-planner-first-file-error="">
+              <span className="min-w-0 flex-1">{cardUpload.error}</span>
+              {firstFile.current && <button type="button" onClick={() => { const f = firstFile.current!; setCardUpload(null); void upload(f.input, "card", undefined, { text: f.text }); }} className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] px-3 py-1.5 text-[0.85rem] hover:border-[var(--accent)]"><RotateCcw size={14} aria-hidden="true" /> Try again</button>}
+              <button type="button" onClick={onExit} className="rounded-full border border-[var(--border-strong)] px-3 py-1.5 text-[0.85rem] hover:border-[var(--accent)]">Back</button>
+            </div>
+          )}
           {busy && (
             <div className="flex items-start gap-3">
               <span className="hidden w-9 shrink-0 sm:block"><AriaFace thinking /></span>
