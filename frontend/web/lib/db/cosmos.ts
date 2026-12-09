@@ -158,6 +158,8 @@ export type UserDoc = {
   identities?: Array<{ provider: OAuthProviderId; subject: string; email: string | null; linkedAt: string }>;
   /** Embedded rather than a separate container — see the note above. */
   profile: {
+    /** "teacher": the account opens the teacher app (/teach; Teacher mode, lib/teach). Absent: a student. */
+    role?: "teacher";
     displayName: string | null;
     age: number | null;
     /**

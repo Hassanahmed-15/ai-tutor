@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { WelcomePage } from "./WelcomePage";
+import { TeacherWelcome } from "@/components/teach/TeacherWelcome";
 import { OnboardingScreen } from "./OnboardingScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { AuthScreen } from "./AuthScreen";
@@ -61,6 +62,11 @@ const AuthContext = createContext<AuthValue>({
  * Safe to call when auth is disabled or nobody is signed in — it returns nulls rather than
  * throwing, so a component can personalise when it has data and render normally when it does not.
  */
+/** "Use Aria as a student" from the teacher app: this tab stays in the student app. */
+export function asStudent(): boolean {
+  try { return window.sessionStorage.getItem("aria.asStudent") === "1"; } catch { return false; }
+}
+
 export function useAuth(): AuthValue {
   return useContext(AuthContext);
 }
@@ -82,7 +88,13 @@ export function useAuth(): AuthValue {
  * everything would turn one misconfigured env var into a total outage, and the lecture pipeline
  * has no dependency on knowing who you are.
  */
-export function AuthGate({ children }: { children: React.ReactNode }) {
+/**
+ * `audience` (owner 2026-12-10: "teachers and students get two different interfaces from sign-in"): "teacher" is the
+ * teacher app (/teach): its own front door when signed out, and none of the student onboarding screens (it asks a
+ * teacher its own questions). The student app ("student", the default) is exactly as it was, except that an account
+ * marked as a teacher's is sent on to /teach (unless they chose "Use Aria as a student").
+ */
+export function AuthGate({ children, audience = "student" }: { children: React.ReactNode; audience?: "student" | "teacher" | "link" }) {
   /**
    * "disabled" and "unavailable" both render the app with no account chrome, and they are separate
    * on purpose. "disabled" means the deployment genuinely has no database and never had accounts.
@@ -133,10 +145,18 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       // Only an explicit answer from a healthy endpoint counts as "this deployment has no accounts".
       if (!data.databaseConfigured) return setState("disabled");
       if (!data.user) return setState("anon");
+      // A teacher's account opens the teacher app (they can still choose to use Aria as a student).
+      if (audience === "student" && (data.profile as { role?: string } | null)?.role === "teacher" && !asStudent()) {
+        window.location.replace("/teach");
+        return;
+      }
       setUser(data.user);
       setProfile(data.profile ?? null);
       // Onboarding until every screen is done; an account from before a screen existed sees it once.
-      setState(data.user.onboarded && !data.user.needsLearnerProfile && !data.user.needsPreferences ? "ready" : "onboarding");
+      // The teacher app asks its own questions instead.
+      // A shared lesson link ("link") is for everyone: a teacher previewing their own is not sent away or onboarded.
+      const teacher = (data.profile as { role?: string } | null)?.role === "teacher";
+      setState(audience === "teacher" || (audience === "link" && teacher) || (data.user.onboarded && !data.user.needsLearnerProfile && !data.user.needsPreferences) ? "ready" : "onboarding");
     } catch {
       // Still degrades open — a network failure must not lock a student out of a lesson they were
       // mid-way through — but it is reported now rather than mimicking a no-database deployment.
@@ -144,7 +164,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     } finally {
       clearTimeout(timeout);
     }
-  }, []);
+  }, [audience]);
 
   useEffect(() => {
     void refresh();
@@ -225,8 +245,8 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       </main>
     );
   }
-  // Signed out: the front door, a home page with sign-up in a dialog over it (WelcomePage.tsx).
-  if (state === "anon") return <WelcomePage onAuthenticated={refresh} />;
+  // Signed out: the front door, a home page with sign-up in a dialog over it (WelcomePage.tsx); the teacher app has its own.
+  if (state === "anon") return audience === "teacher" ? <TeacherWelcome onAuthenticated={refresh} /> : <WelcomePage onAuthenticated={refresh} />;
   if (state === "onboarding") {
     return (
       <OnboardingScreen

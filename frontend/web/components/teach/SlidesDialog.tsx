@@ -6,7 +6,7 @@
  * photos of slides are used as they are. Then POST /api/teach/slides and the Lesson Studio opens while Aria writes each
  * slide's words. PowerPoint: saved as PDF first (a browser cannot draw a .pptx exactly).
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileUp, Loader2, Presentation, X } from "lucide-react";
 import type { SlideLine } from "@/lib/teach/slidesRules";
 
@@ -73,7 +73,8 @@ async function photoPages(files: File[]): Promise<Page[]> {
   return out;
 }
 
-export function SlidesDialog({ onClose }: { onClose: () => void }) {
+/** `initialFile`: a file the teacher already chose (the teacher app's composer): read at once. */
+export function SlidesDialog({ onClose, initialFile }: { onClose: () => void; initialFile?: File }) {
   const [pages, setPages] = useState<Page[] | null>(null);
   const [title, setTitle] = useState("");
   const [fidelity, setFidelity] = useState<"strict" | "reference">("strict");
@@ -98,6 +99,13 @@ export function SlidesDialog({ onClose }: { onClose: () => void }) {
       setBusy(null);
     }
   };
+  const first = useRef(initialFile);
+  useEffect(() => {
+    const f = first.current;
+    first.current = undefined;
+    if (f) queueMicrotask(() => void pick([f]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, with the file it opened with
+  }, []);
   const make = async () => {
     if (!pages) return;
     setBusy("Sending your slides…");

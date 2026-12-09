@@ -98,6 +98,8 @@ export function WelcomePage({ onAuthenticated }: { onAuthenticated: () => void }
       <header className="relative z-20 mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4 sm:h-20 sm:px-6">
         <AriaLockup size={30} />
         <div className="flex items-center gap-2">
+          {/* Teachers have their own app and front door (owner 2026-12-10: two interfaces from sign-in). */}
+          <a href="/teach" className="hidden h-10 items-center rounded-full px-3 text-[0.88rem] font-medium text-[var(--hud-text-dim)] transition-colors hover:bg-[var(--hud-surface-2)] hover:text-[var(--hud-text)] sm:inline-flex" data-for-teachers="">For teachers</a>
           <ThemeToggle />
           <button
             type="button"
