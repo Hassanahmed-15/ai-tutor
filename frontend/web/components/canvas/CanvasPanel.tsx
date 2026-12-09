@@ -555,6 +555,8 @@ function renderMark({ mark, layout, spec, shownThrough, sentenceProgress, vars, 
           </g>
         );
       }
+      // A teacher's own slide that comes alive: its parts wiped in as they are taught.
+      if (mark.slide && mark.reveal?.length) return <SlideReveal mark={mark} shownThrough={shownThrough} sentenceProgress={sentenceProgress} reducedMotion={reducedMotion} />;
       return <PictureCard mark={mark} spec={spec} chalk={Boolean(chalk)} />;
     case "part":
       // A part is invisible until the pen or a label points at it — the picture carries it. A course or
@@ -854,7 +856,7 @@ export function NaturalLayer({ layout, spec, shownThrough, live, reducedMotion, 
   return (
     <g className={live && !reducedMotion ? "cv-live" : "cv-settled"}>
       <rect x={0} y={0} width={PANEL_W} height={PANEL_H} rx={22} fill="#ffffff" />
-      {pictures.map((m) => (m.type === "picture" ? <PictureCard key={m.id} mark={m} spec={spec} chalk={chalk} /> : m.type === "figure" ? <LibraryFigureView key={m.id} mark={m} chalk={chalk} /> : null))}
+      {pictures.map((m) => (m.type === "picture" ? (m.slide && m.reveal?.length ? <SlideReveal key={m.id} mark={m} shownThrough={shownThrough} sentenceProgress={1} reducedMotion={reducedMotion} /> : <PictureCard key={m.id} mark={m} spec={spec} chalk={chalk} />) : m.type === "figure" ? <LibraryFigureView key={m.id} mark={m} chalk={chalk} /> : null))}
     </g>
   );
 }
@@ -889,6 +891,52 @@ function PictureCard({ mark, spec, chalk }: { mark: Extract<Mark, { type: "pictu
         </text>
       )}
       <rect x={mark.rect.x} y={mark.rect.y} width={mark.rect.w} height={mark.rect.h} rx={16} fill="none" stroke="#e7e2d6" strokeWidth={2} />
+    </g>
+  );
+}
+
+/**
+ * A TEACHER'S SLIDE THAT COMES ALIVE (IllustrationStage.slide.reveal; owner 2026-12-10: "not static… show things one by
+ * one, like Aria's own engine"). The slide is the teacher's own picture, exactly; it shows faintly at first, and each
+ * part is wiped in, left to right like a pen writing, on the sentence that teaches it, with a pen line under the part
+ * being taught. Once the last part's sentence is said the whole slide shows. Reduced motion: the whole slide at once.
+ */
+function SlideReveal({ mark, shownThrough, sentenceProgress, reducedMotion }: { mark: Extract<Mark, { type: "picture" }>; shownThrough: number; sentenceProgress: number; reducedMotion: boolean }) {
+  const { rect } = mark;
+  const all = reducedMotion || shownThrough > (mark.lastS ?? 0);
+  // Each copy its own mask: the board is drawn more than once (a hidden copy too), and a shared id made the browser
+  // use the hidden copy's mask, so the whole slide showed from the start.
+  const id = `slide-mask-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  // A part is written in over the first half of its sentence, then stays.
+  const amount = (s: number) => (s < shownThrough ? 1 : s === shownThrough ? Math.min(1, Math.max(0, sentenceProgress) * 2.2) : 0);
+  const active = (mark.reveal ?? []).filter((r) => r.s === shownThrough);
+  return (
+    <g className="cv-picture" data-no-marker="" data-slide-reveal={all ? "all" : String(shownThrough)}>
+      <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} rx={6} fill={mark.paper ?? "#ffffff"} />
+      {mark.src && <BoardImage key={`${mark.src}-ghost`} src={mark.src} x={rect.x} y={rect.y} width={rect.w} height={rect.h} preserveAspectRatio="xMidYMid meet" opacity={all ? 1 : 0.2} />}
+      {!all && mark.src && (
+        <>
+          <mask id={id} maskUnits="userSpaceOnUse" x={rect.x} y={rect.y} width={rect.w} height={rect.h}>
+            <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} fill="black" />
+            {/* Soft edges: a part fades in at its border instead of showing a hard box. */}
+            <filter id={`${id}-soft`} x="-5%" y="-20%" width="110%" height="140%"><feGaussianBlur stdDeviation={4} /></filter>
+            <g filter={`url(#${id}-soft)`}>
+              {(mark.reveal ?? []).map((r, i) => {
+                const a = amount(r.s);
+                return a > 0 ? <rect key={i} x={r.rect.x - 6} y={r.rect.y - 6} width={(r.rect.w + 12) * a} height={r.rect.h + 12} fill="white" /> : null;
+              })}
+            </g>
+          </mask>
+          <BoardImage key={`${mark.src}-crisp`} src={mark.src} x={rect.x} y={rect.y} width={rect.w} height={rect.h} preserveAspectRatio="xMidYMid meet" mask={`url(#${id})`} />
+          {/* The part being taught: a pen line under it, drawn as the sentence goes. */}
+          {active.map((r, i) => {
+            const len = r.rect.w * Math.min(1, Math.max(0, sentenceProgress) * 2.6);
+            const y = Math.min(rect.y + rect.h - 2, r.rect.y + r.rect.h + 3);
+            return len > 2 ? <line key={`u${i}`} x1={r.rect.x} y1={y} x2={r.rect.x + len} y2={y} stroke={ARIA_INK} strokeWidth={3.2} strokeLinecap="round" opacity={0.9} /> : null;
+          })}
+        </>
+      )}
+      <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} rx={6} fill="none" stroke="#e7e2d6" strokeWidth={1.5} opacity={0.6} />
     </g>
   );
 }

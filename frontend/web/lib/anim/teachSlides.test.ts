@@ -41,3 +41,23 @@ test("a slide is a picture board of the page itself, the pen circling each regio
   assert.deepEqual(spec.cues, [{ s: 1, at: 0.15, action: "circle", target: "r1" }]);
   assert.equal(beat.script, "First we read the title. Then the rule.");
 });
+
+test("the slide comes alive: named parts on their sentence, the other lines with the part before them, photos in bands", async () => {
+  const { revealOf } = await import("../teach/slidesRules");
+  const L = [
+    { t: "Title", x: 0.1, y: 0.05, w: 0.5, h: 0.06 },
+    { t: "Point one", x: 0.1, y: 0.3, w: 0.6, h: 0.04 },
+    { t: "Point one, more", x: 0.1, y: 0.35, w: 0.6, h: 0.04 },
+    { t: "Point two", x: 0.1, y: 0.5, w: 0.6, h: 0.04 },
+  ];
+  const n = { title: "T", sentences: ["Intro.", "First point.", "Second point."], regions: [{ s: 1, name: "one", box: { x: 0.09, y: 0.29, w: 0.62, h: 0.06 } }, { s: 2, name: "two", box: { x: 0.09, y: 0.49, w: 0.62, h: 0.06 } }] };
+  const r = revealOf(n, L);
+  // the title (loose, above all) on sentence 0; "Point one, more" (loose) rides with region one; regions on theirs
+  assert.deepEqual(r.map((x) => x.s), [0, 1, 1, 2]);
+  const spread = revealOf({ ...n, regions: [] }, L);
+  assert.deepEqual(spread.map((x) => x.s), [0, 0, 1, 2]);
+  const photo = revealOf(n, []);
+  assert.equal(photo.length, 2, "named boxes only when there are no printed lines");
+  const bare = revealOf({ ...n, regions: [] }, []);
+  assert.deepEqual(bare.map((x) => [x.y, x.s]), [[0, 0], [0.3333, 1], [0.6667, 2]]);
+});

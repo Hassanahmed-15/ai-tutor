@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { caller } from "@/lib/teach/server";
 import { getLesson } from "@/lib/teach/store";
-import { remakeMissing, slidesDoc } from "@/lib/teach/slides";
+import { rebuildBoards, remakeMissing, slidesDoc } from "@/lib/teach/slides";
 import { withSpendScope } from "@/lib/spend/scope";
 import { isSessionId } from "@/lib/teach/types";
 
@@ -40,6 +40,12 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   const doc = lesson?.slides ? await slidesDoc(id) : null;
   if (!doc || doc.teacherId !== me.id) return NextResponse.json({ error: "Not found" }, { status: 404 });
   if (doc.status === "making") return NextResponse.json({ error: "Your slides are still being explained." }, { status: 409 });
+  // {rebuild: true}: every board drawn again from the words already written (free): how slides are shown changed.
+  const body = (await _req.json().catch(() => null)) as { rebuild?: unknown } | null;
+  if (body?.rebuild === true) {
+    const done = await rebuildBoards(doc);
+    return NextResponse.json({ ok: true, rebuilt: done.beats.filter(Boolean).length });
+  }
   const missing = doc.beats.filter((b) => !b).length;
   if (!missing) return NextResponse.json({ ok: true, missing: 0 });
   void withSpendScope({ tag: `teach-${id}`, kind: "generation", userId: me.id }, async () => {

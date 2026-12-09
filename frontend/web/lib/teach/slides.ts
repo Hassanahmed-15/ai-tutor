@@ -54,7 +54,7 @@ const SYSTEM = (fidelity: SlidesDoc["fidelity"]) => `You are a teacher explainin
 Reply with JSON only: {"title": "the slide's own title or a short name for it", "sentences": ["…"], "regions": [{"s": 0, "name": "what this part is", "lines": [2, 3]}]}
 - "sentences": 3–7 short spoken sentences that TEACH what this slide shows, in the slide's own order: read out its key point in plain words, then explain it so a student understands it. Simple words; keep the slide's terms and numbers exactly.
 - ${fidelity === "strict" ? "Say ONLY what is on the slide: no examples, facts, numbers or stories that are not on it. Your connecting words are yours; the content is the slide's." : "Teach from the slide first; you may add ONE short everyday example or a plainer explanation where it really helps, never a fact that contradicts the slide."}
-- "regions": for most sentences, the part of the slide it is about — by its printed line numbers ("lines"), or for a picture, chart or diagram by its box ("box": [x, y, w, h] as fractions). "s" is the 0-based sentence it goes with. Never point at a part the sentence is not about.
+- "regions": for EVERY sentence, the part of the slide it is about, in the slide's reading order — by its printed line numbers ("lines"), or for a picture, chart or diagram by its box ("box": [x, y, w, h] as fractions). "s" is the 0-based sentence it goes with. The slide is revealed part by part as you speak, so together the regions should cover the whole slide (its title, every point, every picture). Never point at a part the sentence is not about.
 - A slide with nothing to teach (a title slide, "Questions?", a blank page): one or two sentences that introduce or close the lesson, and no regions.
 - Never say "this slide says" more than once; no markdown.`;
 
@@ -86,7 +86,7 @@ export async function narrateSlide(page: SlidesDoc["pages"][number], ctx: { titl
 /** The slide's board, its narration made in the lesson's voice before it is shown. */
 export async function slideBoard(doc: SlidesDoc, i: number, narration: SlideNarration): Promise<Beat> {
   const page = doc.pages[i];
-  const beat = slideBeat({ lessonId: doc.id, n: page.n, total: doc.pages.length, imageUrl: `/api/canvas-lecture/image/${page.image}`, narration, pageText: page.text, aspect: page.aspect });
+  const beat = slideBeat({ lessonId: doc.id, n: page.n, total: doc.pages.length, imageUrl: `/api/canvas-lecture/image/${page.image}`, narration, pageText: page.text, aspect: page.aspect, lines: page.lines });
   await withVoice(doc.voice ?? null, () => prepareNarration(boardSpokenSentences(beat), { concurrency: 3, deadlineMs: 60_000, board: boardVoiceOf(beat) })).catch(() => []);
   return beat;
 }
@@ -147,4 +147,12 @@ export function slidesAsPlan(doc: SlidesDoc): { topic: string; plan: Array<{ tit
     sourceFidelity: doc.fidelity,
     plan: doc.pages.map((p, i) => ({ title: doc.narrations[i]?.title ?? `Slide ${p.n}`, objective: p.text.slice(0, 600), canvas: { script: `${p.text.slice(0, 900)}\n${doc.narrations[i]?.sentences.join(" ") ?? ""}` } })),
   };
+}
+
+/** Every slide's board made again from the words already written (no model call): a change to how boards are drawn. */
+export async function rebuildBoards(doc: SlidesDoc): Promise<SlidesDoc> {
+  const beats = await Promise.all(doc.pages.map((_, i) => (doc.narrations[i] ? slideBoard(doc, i, doc.narrations[i]!) : Promise.resolve(doc.beats[i]))));
+  const next = { ...doc, beats };
+  await saveSlidesDoc(next);
+  return next;
 }

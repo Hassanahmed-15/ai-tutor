@@ -118,7 +118,15 @@ export type IllustrationStage = {
    * teacher made it, filling the board at its own shape (`aspect` = width / height) — no heading, frame or tape, never
    * cropped. Its parts are the regions Aria talks about; the pen circles each on its sentence.
    */
-  slide?: { aspect: number };
+  slide?: {
+    aspect: number;
+    /**
+     * The slide comes alive (owner 2026-12-10: "the slides shouldn't be static"): each part, as a box (fractions of the
+     * slide), is wiped in on the sentence `s` that teaches it; until then it shows faintly. Absent: the slide is shown
+     * whole at once, as before. The whole slide is shown once its last sentence has been said.
+     */
+    reveal?: Array<{ x: number; y: number; w: number; h: number; s: number }>;
+  };
   /** An openly licensed image found for this board (lib/canvas/boardImages.ts), shown with its credit. */
   credit?: { title: string; creator: string; license: string; sourceUrl: string; provider: string; /** Redrawn by the image model from it, not the original. */ redrawn?: boolean };
 };

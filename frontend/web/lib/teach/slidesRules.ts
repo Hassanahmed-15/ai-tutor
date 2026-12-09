@@ -63,11 +63,43 @@ export function cleanNarration(raw: unknown, lines: SlideLine[], fallbackTitle: 
   return { title: str(r.title, 100) || fallbackTitle, sentences, regions };
 }
 
+type Box = { x: number; y: number; w: number; h: number };
+const inside = (b: Box, l: SlideLine) => { const cx = l.x + l.w / 2, cy = l.y + l.h / 2; return cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h; };
+
+/**
+ * WHAT APPEARS ON WHICH SENTENCE (the slide comes alive; owner 2026-12-10). The parts Aria names come in on their
+ * sentence; every other printed line comes in with the nearest named part before it in reading order (the title, above
+ * them all, on the first sentence); with no named parts the lines are spread over the sentences in order. A slide with
+ * no printed lines (a photo of a slide) is uncovered top to bottom, one band a sentence.
+ */
+export function revealOf(narration: SlideNarration, lines: SlideLine[]): Array<Box & { s: number }> {
+  const n = Math.max(1, narration.sentences.length);
+  const round = (v: number) => Number(Math.max(0, Math.min(1, v)).toFixed(4));
+  const box = (b: Box, s: number) => ({ x: round(b.x), y: round(b.y), w: round(Math.min(b.w, 1 - b.x)), h: round(Math.min(b.h, 1 - b.y)), s: Math.max(0, Math.min(n - 1, s)) });
+  const named = narration.regions.map((r) => box(r.box, r.s));
+  const loose = lines.filter((l) => !narration.regions.some((r) => inside(r.box, l)));
+  if (!lines.length && !named.length) {
+    return Array.from({ length: n }, (_, i) => box({ x: 0, y: i / n, w: 1, h: 1 / n }, i));
+  }
+  if (!named.length) {
+    const sorted = [...loose].sort((a, b) => a.y - b.y || a.x - b.x);
+    return sorted.map((l, k) => box(l, Math.floor((k * n) / sorted.length)));
+  }
+  const order = [...named.map((r) => ({ y: r.y, x: r.x, s: r.s, named: true as const, b: r })), ...loose.map((l) => ({ y: l.y, x: l.x, s: -1, named: false as const, b: l }))].sort((a, b) => a.y - b.y || a.x - b.x);
+  let carry = 0;
+  const out: Array<Box & { s: number }> = [];
+  for (const o of order) {
+    if (o.named) { carry = o.s; out.push(box(o.b, o.s)); }
+    else out.push(box(o.b, carry));
+  }
+  return out;
+}
+
 /**
  * One slide as a lesson board: the page as the picture (shown as printed), the regions as its parts, the pen circling
  * each region as its sentence is said. No notes column: the slide is the board.
  */
-export function slideBeat(opts: { lessonId: string; n: number; total: number; imageUrl: string; narration: SlideNarration; pageText: string; aspect: number }): Beat {
+export function slideBeat(opts: { lessonId: string; n: number; total: number; imageUrl: string; narration: SlideNarration; pageText: string; aspect: number; lines?: SlideLine[] }): Beat {
   const { n, narration } = opts;
   const parts = narration.regions.map((g, i) => ({
     id: `r${i + 1}`, name: g.name, s: g.s,
@@ -79,7 +111,7 @@ export function slideBeat(opts: { lessonId: string; n: number; total: number; im
     v: 1 as const,
     heading: narration.title,
     notes: [],
-    stage: { kind: "illustration" as const, subject: `Slide ${n} as the teacher made it: ${narration.title}`, parts, labels: [], src: opts.imageUrl, paper: "#ffffff", fromDocument: { page: n, caption: narration.title }, slide: { aspect: Number(opts.aspect.toFixed(4)) }, description: opts.pageText.slice(0, 600) },
+    stage: { kind: "illustration" as const, subject: `Slide ${n} as the teacher made it: ${narration.title}`, parts, labels: [], src: opts.imageUrl, paper: "#ffffff", fromDocument: { page: n, caption: narration.title }, slide: { aspect: Number(opts.aspect.toFixed(4)), reveal: revealOf(narration, opts.lines ?? []) }, description: opts.pageText.slice(0, 600) },
     cues,
   };
   return {
