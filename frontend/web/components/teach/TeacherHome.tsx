@@ -90,7 +90,8 @@ export function TeacherHome() {
               </div>
             </div>
             <VoiceCard profile={profile} onChange={setProfile} onRecord={() => setCloning(true)} />
-            <div className="mt-6 grid gap-3">
+            {/* minmax(0,1fr): a long one-line title must not widen the list past a phone's screen. */}
+            <div className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-3">
               {!lessons && <Loader2 className="mx-auto animate-spin text-[var(--text-muted)]" aria-label="Loading your lessons" />}
               {lessons && !lessons.length && (
                 <div className="rounded-2xl border border-dashed border-[var(--border-strong)] px-6 py-10 text-center text-[var(--text-muted)]">
@@ -110,8 +111,8 @@ function LessonCard({ lesson }: { lesson: Row }) {
   const [copied, setCopied] = useState(false);
   const url = lesson.shareId ? `${typeof window !== "undefined" ? window.location.origin : ""}/l/${lesson.shareId}` : "";
   return (
-    <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-5 py-4" data-teach-lesson={lesson.id}>
-      <a href={`/teach/lesson/${encodeURIComponent(lesson.id)}`} className="min-w-0 flex-1">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-5 py-4" data-teach-lesson={lesson.id}>
+      <a href={`/teach/lesson/${encodeURIComponent(lesson.id)}`} className="min-w-0 basis-full sm:basis-0 sm:flex-1">
         <span className="block truncate text-[1.02rem] font-semibold hover:underline">{lesson.title}</span>
         <span className="mt-0.5 block text-[0.82rem] text-[var(--text-muted)]">
           {lesson.shareId ? (lesson.changedSincePublish ? "Shared · changed since (update the link in the studio)" : "Shared") : "Not shared yet"} · {new Date(lesson.updatedAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
@@ -198,7 +199,7 @@ function VoiceCard({ profile, onChange, onRecord }: { profile: TeacherProfile; o
   return (
     <div className="mt-6 flex flex-wrap items-center gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-5 py-4" data-teach-voice-card="">
       <Mic size={18} className="text-[var(--accent)]" aria-hidden="true" />
-      <div className="min-w-0 flex-1">
+      <div className="min-w-[180px] flex-1">
         <p className="text-[0.95rem] font-semibold">Your lessons speak in</p>
         <p className="text-[0.8rem] text-[var(--text-muted)]">{profile.voice ? "Your own voice is ready." : "Record your voice and Aria teaches in it."}</p>
       </div>
