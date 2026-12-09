@@ -16,14 +16,14 @@ import type { StoredQuestion, Style } from "@/lib/practice/types";
 import type { ExerciseSettings, ExerciseSource, LessonExercise, Marking } from "@/lib/teach/exerciseRules";
 
 const SOURCES: Array<{ value: ExerciseSource; label: string; hint: string }> = [
-  { value: "lesson", label: "Aria writes them from this lesson", hint: "Exam-style questions on what the lesson taught, each checked by a second solver." },
-  { value: "like", label: "Like my questions", hint: "Upload your questions; Aria writes new ones in the same style." },
-  { value: "exact", label: "Use my questions exactly", hint: "Upload your sheet; Aria keeps every word and works out the answers." },
+  { value: "lesson", label: "From this lesson", hint: "Aria writes exam-style questions on what the lesson taught." },
+  { value: "like", label: "Like my questions", hint: "Upload your questions; Aria writes new ones in that style." },
+  { value: "exact", label: "My questions, exactly", hint: "Upload your sheet; Aria keeps every word and works out the answers." },
 ];
 const MARKING: Array<{ value: Marking; label: string }> = [
-  { value: "ai", label: "Aria marks it (students see marks at once)" },
-  { value: "ai-review", label: "Aria marks, I check and release" },
-  { value: "teacher", label: "I'll mark it myself" },
+  { value: "ai", label: "Aria marks" },
+  { value: "ai-review", label: "Aria marks, I check" },
+  { value: "teacher", label: "I mark" },
 ];
 const STYLES: Array<{ value: Style; label: string }> = [{ value: "mcq", label: "Multiple choice" }, { value: "short", label: "Short answer" }, { value: "worked", label: "Worked (on paper)" }];
 
@@ -95,7 +95,7 @@ export function ExercisePanel({ lessonId, onChanged }: { lessonId: string; onCha
         {error && <p role="alert" className="mb-1 text-[0.82rem] text-[var(--danger)]">{error}</p>}
         <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--page)] px-3 pb-2 pt-2 focus-within:border-[var(--accent)]">
           <label htmlFor="exercise-box" className="text-[0.75rem] font-semibold text-[var(--text-muted)]">Change the questions</label>
-          <textarea id="exercise-box" rows={2} value={draft} disabled={busy} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e: KeyboardEvent<HTMLTextAreaElement>) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void sendChange(); } }} placeholder="e.g. Make Q3 harder · Add a question on quadratic probing · Fewer multiple choice" className="mt-1 block w-full resize-none bg-transparent text-[0.92rem] outline-none placeholder:text-[var(--text-faint)] disabled:opacity-50" />
+          <textarea id="exercise-box" rows={2} value={draft} disabled={busy} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e: KeyboardEvent<HTMLTextAreaElement>) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void sendChange(); } }} placeholder="e.g. make Q3 harder" className="mt-1 block w-full resize-none bg-transparent text-[0.92rem] outline-none placeholder:text-[var(--text-faint)] disabled:opacity-50" />
           <div className="flex items-center justify-between">
             <button type="button" onClick={() => setMaking(true)} disabled={busy} className="text-[0.75rem] text-[var(--text-muted)] underline-offset-2 hover:underline disabled:opacity-50">Start again</button>
             <button type="button" onClick={() => void sendChange()} disabled={!draft.trim() || busy} aria-label="Send the change" className="grid size-8 place-items-center rounded-full bg-[var(--accent)] text-[var(--accent-on)] disabled:opacity-30"><ArrowUp size={16} aria-hidden="true" /></button>
@@ -153,6 +153,7 @@ function ExerciseForm({ lessonId, error: initialError, initial, onCancel, onStar
   const [phone, setPhone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(initialError);
+  const [more, setMore] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const upload = async (input: File | { documentId: string; name?: string; pageCount?: number; parse?: unknown }) => {
@@ -189,13 +190,12 @@ function ExerciseForm({ lessonId, error: initialError, initial, onCancel, onStar
   const radio = (on: boolean) => `flex w-full items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left ${on ? "border-[var(--accent)] bg-[var(--accent-soft)]" : "border-[var(--border)] hover:border-[var(--border-strong)]"}`;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3" data-exercise-form="">
-      <h2 className="text-[1rem] font-semibold">Add an exercise sheet</h2>
-      <p className="text-[0.82rem] text-[var(--text-muted)]">Students do it after the lesson: typed, or on paper with photos.</p>
+      <h2 className="text-[1rem] font-semibold">New exercise</h2>
       <div className="mt-3 flex flex-col gap-2" role="radiogroup" aria-label="Where the questions come from">
         {SOURCES.map((s) => (
-          <button key={s.value} type="button" role="radio" aria-checked={source === s.value} onClick={() => setSource(s.value)} className={radio(source === s.value)}>
-            <span className={`mt-1 size-3.5 shrink-0 rounded-full border-2 ${source === s.value ? "border-[var(--accent)] bg-[var(--accent)]" : "border-[var(--border-strong)]"}`} />
-            <span><span className="block text-[0.9rem] font-semibold">{s.label}</span><span className="block text-[0.78rem] text-[var(--text-muted)]">{s.hint}</span></span>
+          <button key={s.value} type="button" role="radio" aria-checked={source === s.value} onClick={() => setSource(s.value)} className={radio(source === s.value)} title={s.hint}>
+            <span className={`mt-0.5 size-3.5 shrink-0 rounded-full border-2 ${source === s.value ? "border-[var(--accent)] bg-[var(--accent)]" : "border-[var(--border-strong)]"}`} />
+            <span className="text-[0.9rem] font-semibold">{s.label}</span>
           </button>
         ))}
       </div>
@@ -203,15 +203,21 @@ function ExerciseForm({ lessonId, error: initialError, initial, onCancel, onStar
         <div className="mt-3 rounded-xl border border-dashed border-[var(--border-strong)] px-3 py-3">
           {file ? <p className="flex items-center gap-2 text-[0.88rem]"><Check size={15} className="text-[var(--accent)]" aria-hidden="true" /> {file.name} <button type="button" onClick={() => setFile(null)} className="ml-auto text-[0.78rem] text-[var(--text-muted)] underline">change</button></p> : (
             <div className="flex flex-wrap gap-2">
-              <button type="button" disabled={uploading} onClick={() => fileRef.current?.click()} className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] px-3 py-1.5 text-[0.85rem] hover:border-[var(--accent)]"><FileUp size={14} aria-hidden="true" /> {uploading ? "Reading your questions…" : "PDF or photos"}</button>
-              <button type="button" disabled={uploading} onClick={() => setPhone(true)} className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] px-3 py-1.5 text-[0.85rem] hover:border-[var(--accent)]"><Smartphone size={14} aria-hidden="true" /> Use my phone</button>
+              <button type="button" disabled={uploading} onClick={() => fileRef.current?.click()} className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] px-3 py-1.5 text-[0.85rem] hover:border-[var(--accent)]"><FileUp size={14} aria-hidden="true" /> {uploading ? "Reading…" : "Add file"}</button>
+              <button type="button" disabled={uploading} onClick={() => setPhone(true)} className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] px-3 py-1.5 text-[0.85rem] hover:border-[var(--accent)]"><Smartphone size={14} aria-hidden="true" /> Phone</button>
             </div>
           )}
           <input ref={fileRef} type="file" accept=".pdf,image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />
         </div>
       )}
+      <div className="mt-3 flex items-center gap-2">
+        <label className="flex-1 text-[0.8rem] font-semibold">Who marks it<select value={marking} onChange={(e) => setMarking(e.target.value as Marking)} className="mt-1 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--page)] px-2 py-1.5 text-[0.88rem]">{MARKING.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}</select></label>
+      </div>
       {source !== "exact" && (
-        <div className="mt-3 grid grid-cols-2 gap-2">
+        <button type="button" onClick={() => setMore((m) => !m)} className="mt-3 text-[0.8rem] text-[var(--text-muted)] underline-offset-2 hover:underline" aria-expanded={more}>{more ? "Fewer options" : "More options"}</button>
+      )}
+      {source !== "exact" && more && (
+        <div className="mt-2 grid grid-cols-2 gap-2">
           <label className="text-[0.8rem] font-semibold">Questions<select value={count} onChange={(e) => setCount(Number(e.target.value))} className="mt-1 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--page)] px-2 py-1.5 text-[0.88rem]">{Array.from({ length: 13 }, (_, i) => i + 3).map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
           <label className="text-[0.8rem] font-semibold">How hard<select value={difficulty} onChange={(e) => setDifficulty(e.target.value as ExerciseSettings["difficulty"])} className="mt-1 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--page)] px-2 py-1.5 text-[0.88rem]"><option value="easy">Easy</option><option value="balanced">Mixed</option><option value="hard">Hard</option></select></label>
           <div className="col-span-2 flex flex-wrap gap-1.5" role="group" aria-label="Kinds of question">
@@ -219,10 +225,9 @@ function ExerciseForm({ lessonId, error: initialError, initial, onCancel, onStar
           </div>
         </div>
       )}
-      <label className="mt-3 block text-[0.8rem] font-semibold">Who marks it<select value={marking} onChange={(e) => setMarking(e.target.value as Marking)} className="mt-1 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--page)] px-2 py-1.5 text-[0.88rem]">{MARKING.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}</select></label>
       {error && <p role="alert" className="mt-3 text-[0.85rem] text-[var(--danger)]">{error}</p>}
       <div className="mt-4 flex gap-2">
-        <button type="button" onClick={() => void create()} disabled={busy || uploading || (needsFile && !file)} className="flex-1 rounded-full bg-[var(--accent)] py-2.5 text-[0.92rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)] disabled:opacity-50" data-exercise-create="">{busy ? "Starting…" : source === "exact" ? "Use my questions" : "Write the questions"}</button>
+        <button type="button" onClick={() => void create()} disabled={busy || uploading || (needsFile && !file)} className="flex-1 rounded-full bg-[var(--accent)] py-2.5 text-[0.92rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)] disabled:opacity-50" data-exercise-create="">{busy ? "Starting…" : source === "exact" ? "Use my questions" : "Write questions"}</button>
         {onCancel && <button type="button" onClick={onCancel} className="rounded-full border border-[var(--border-strong)] px-4 py-2.5 text-[0.88rem]">Cancel</button>}
       </div>
       {phone && <PhoneCapturePanel onClose={() => setPhone(false)} onDocument={onPhoneDoc} />}

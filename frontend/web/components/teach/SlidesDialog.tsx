@@ -128,16 +128,16 @@ export function SlidesDialog({ onClose, initialFile }: { onClose: () => void; in
           <Presentation size={26} className="mt-0.5 text-[var(--accent)]" aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <h2 className="text-[1.35rem] font-bold">Your slides, narrated</h2>
-            <p className="mt-1 text-[0.9rem] text-[var(--text-muted)]">Your slides stay exactly as you made them. Aria explains each one in your lesson voice, circling the part she is talking about.</p>
+            <p className="mt-1 text-[0.9rem] text-[var(--text-muted)]">Your slides, exactly as they are. Aria explains each one.</p>
           </div>
           <button type="button" onClick={onClose} className="grid size-9 place-items-center rounded-full hover:bg-[var(--surface-2)]" aria-label="Close"><X size={18} aria-hidden="true" /></button>
         </div>
         {!pages ? (
           <div className="mt-5 rounded-2xl border border-dashed border-[var(--border-strong)] px-4 py-6 text-center">
             <button type="button" onClick={() => fileRef.current?.click()} disabled={Boolean(busy)} className="inline-flex items-center gap-2 rounded-full bg-[var(--accent)] px-5 py-2.5 text-[0.95rem] font-semibold text-[var(--accent-on)] disabled:opacity-60" data-slides-pick="">
-              {busy ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <FileUp size={16} aria-hidden="true" />} {busy ?? "Choose your slides (PDF or photos)"}
+              {busy ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <FileUp size={16} aria-hidden="true" />} {busy ?? "Choose slides (PDF)"}
             </button>
-            <p className="mt-2 text-[0.8rem] text-[var(--text-muted)]">PowerPoint? Save it as a PDF first. Up to {MAX} slides.</p>
+            <p className="mt-2 text-[0.8rem] text-[var(--text-muted)]">PowerPoint? Save as PDF first.</p>
             <input ref={fileRef} type="file" accept=".pdf,image/*,.ppt,.pptx" multiple className="hidden" data-slides-file="" onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ""; void pick(fs); }} />
           </div>
         ) : (
@@ -149,8 +149,8 @@ export function SlidesDialog({ onClose, initialFile }: { onClose: () => void; in
             <p className="mt-1 text-[0.8rem] text-[var(--text-muted)]">{pages.length} slide{pages.length === 1 ? "" : "s"}</p>
             <label className="mt-3 block text-[0.85rem] font-semibold">Lesson title<input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={160} className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--page)] px-3 py-2 text-[0.95rem] outline-none focus:border-[var(--accent)]" /></label>
             <div className="mt-3 flex flex-col gap-2" role="radiogroup" aria-label="How Aria explains them">
-              <button type="button" role="radio" aria-checked={fidelity === "strict"} onClick={() => setFidelity("strict")} className={radio(fidelity === "strict")}><span><span className="block text-[0.9rem] font-semibold">Only what is on my slides</span><span className="block text-[0.78rem] text-[var(--text-muted)]">Aria explains your content and adds nothing of her own.</span></span></button>
-              <button type="button" role="radio" aria-checked={fidelity === "reference"} onClick={() => setFidelity("reference")} className={radio(fidelity === "reference")}><span><span className="block text-[0.9rem] font-semibold">Aria may add a little</span><span className="block text-[0.78rem] text-[var(--text-muted)]">A short everyday example or a plainer explanation where it helps.</span></span></button>
+              <button type="button" role="radio" aria-checked={fidelity === "strict"} onClick={() => setFidelity("strict")} className={radio(fidelity === "strict")}><span className="text-[0.9rem] font-semibold">Only what is on my slides</span></button>
+              <button type="button" role="radio" aria-checked={fidelity === "reference"} onClick={() => setFidelity("reference")} className={radio(fidelity === "reference")}><span className="text-[0.9rem] font-semibold">Aria may add examples</span></button>
             </div>
             <div className="mt-5 flex gap-2">
               <button type="button" onClick={() => void make()} disabled={Boolean(busy) || !title.trim()} className="flex-1 rounded-full bg-[var(--accent)] py-3 text-[0.98rem] font-semibold text-[var(--accent-on)] disabled:opacity-50" data-slides-make="">{busy ?? "Make the lesson"}</button>

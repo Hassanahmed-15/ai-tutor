@@ -129,17 +129,17 @@ export function VoiceCloneDialog({ onClose, onDone }: { onClose: () => void; onD
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
             <h2 className="text-[1.35rem] font-bold">Lessons in your own voice</h2>
-            <p className="mt-1 text-[0.9rem] text-[var(--text-muted)]">Two short recordings, about a minute in all. Use a quiet room and speak as you do in class.</p>
+            <p className="mt-1 text-[0.9rem] text-[var(--text-muted)]">Two short recordings in a quiet room.</p>
           </div>
           <button type="button" onClick={onClose} className="grid size-9 place-items-center rounded-full hover:bg-[var(--surface-2)]" aria-label="Close"><X size={18} aria-hidden="true" /></button>
         </div>
         <div className="mt-5 flex flex-col gap-3">
-          <Recorder kind="consent" label="1 · Read this sentence exactly as written" text={`“${CONSENT_SENTENCE}”`} take={consent} onTake={setConsent} />
-          <Recorder kind="sample" label="2 · Now read this, in your teaching voice (about 40–60 seconds)" text={SAMPLE_SCRIPT} take={sample} onTake={setSample} />
+          <Recorder kind="consent" label="1 · Read this exactly" text={`“${CONSENT_SENTENCE}”`} take={consent} onTake={setConsent} />
+          <Recorder kind="sample" label="2 · Read this in your teaching voice" text={SAMPLE_SCRIPT} take={sample} onTake={setSample} />
         </div>
         <label className="mt-4 flex items-start gap-2.5 text-[0.88rem]">
           <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="mt-1 size-4 accent-[var(--accent)]" data-voice-agree="" />
-          <span>This is my own voice. I agree to it being used to make a synthetic voice that teaches my lessons, and I can stop using it at any time.</span>
+          <span>This is my own voice, and I agree to Aria using it for my lessons.</span>
         </label>
         {error && <p role="alert" className="mt-3 text-[0.88rem] text-[var(--danger)]">{error}</p>}
         <div className="mt-5 flex gap-2">

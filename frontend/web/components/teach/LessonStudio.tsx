@@ -162,11 +162,10 @@ export function LessonStudio({ id }: { id: string }) {
         {beats.length && !previewing ? (
           <div className="grid h-full place-items-center px-6 text-center" data-studio-cover="">
             <div className="max-w-[440px]">
-              <p className="text-[0.85rem] font-semibold uppercase tracking-wide text-[var(--text-muted)]">{snap?.complete ? "Your lesson is ready" : "Your lesson is being made"}</p>
+              <p className="text-[0.85rem] font-semibold uppercase tracking-wide text-[var(--text-muted)]">{snap?.complete ? "Ready" : "Being made"}</p>
               <h2 className="mt-2 text-[1.8rem] font-bold leading-tight">{lesson?.title ?? snap?.topic}</h2>
-              <p className="mt-2 text-[0.95rem] text-[var(--text-muted)]">Watch it as your students will. Pick any board on the right to start there, or to change it.</p>
               <button type="button" onClick={() => pick(selected)} className="mt-6 inline-flex items-center gap-2 rounded-full bg-[var(--accent)] px-6 py-3 text-[1rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)]" data-studio-preview="">
-                <Play size={17} aria-hidden="true" /> Preview the lesson
+                <Play size={17} aria-hidden="true" /> Preview
               </button>
             </div>
           </div>
@@ -207,12 +206,12 @@ export function LessonStudio({ id }: { id: string }) {
                 <button type="button" onClick={copy} className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[0.8rem] font-semibold text-[var(--accent)] hover:bg-[var(--surface-2)]">{copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}{copied ? "Copied" : "Copy"}</button>
               </div>
               {lesson?.changedSincePublish && (
-                <button type="button" onClick={() => void publish()} disabled={publishing || !snap?.complete} className="rounded-full bg-[var(--accent)] py-2 text-[0.88rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)] disabled:opacity-50">{publishing ? "Updating…" : "Update the link with your changes"}</button>
+                <button type="button" onClick={() => void publish()} disabled={publishing || !snap?.complete} className="rounded-full bg-[var(--accent)] py-2 text-[0.88rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)] disabled:opacity-50">{publishing ? "Updating…" : "Update the link"}</button>
               )}
             </div>
           ) : (
             <button type="button" onClick={() => void publish()} disabled={publishing || !snap?.complete || editing.length > 0} className="flex w-full items-center justify-center gap-2 rounded-full bg-[var(--accent)] py-2.5 text-[0.95rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)] disabled:opacity-50" data-studio-publish="">
-              <Link2 size={16} aria-hidden="true" /> {publishing ? "Making the link…" : snap?.complete ? "Generate link" : "Generate link (when it is ready)"}
+              <Link2 size={16} aria-hidden="true" /> {publishing ? "Making the link…" : "Share with class"}
             </button>
           )}
         </div>
@@ -253,7 +252,7 @@ export function LessonStudio({ id }: { id: string }) {
               <History lesson={lesson} />
               {error && <p role="alert" className="mb-2 flex items-center gap-2 text-[0.85rem] text-[var(--danger)]"><RotateCcw size={13} aria-hidden="true" />{error}</p>}
               <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--page)] px-3 pb-2 pt-2 focus-within:border-[var(--accent)]">
-                <label htmlFor="studio-box" className="text-[0.75rem] font-semibold text-[var(--text-muted)]">Change board {selected + 1}{beats[selected] ? `: ${beats[selected].title}` : ""}</label>
+                <label htmlFor="studio-box" className="text-[0.75rem] font-semibold text-[var(--text-muted)]">Change board {selected + 1}</label>
                 <textarea
                   id="studio-box"
                   rows={2}
@@ -261,11 +260,11 @@ export function LessonStudio({ id }: { id: string }) {
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={onKey}
                   disabled={!beats[selected] || editing.some((e) => e.sequence === selected)}
-                  placeholder="e.g. Add a real-life example · Explain this more simply · Make the picture bigger"
+                  placeholder="e.g. add an example"
                   className="mt-1 block w-full resize-none bg-transparent text-[0.95rem] leading-[1.45] outline-none placeholder:text-[var(--text-faint)] disabled:opacity-50"
                 />
                 <div className="flex items-center justify-between">
-                  <span className="text-[0.72rem] text-[var(--text-faint)]">Takes a minute or two. The rest of the lesson stays as it is.</span>
+                  <span />
                   <button type="button" onClick={() => void send()} disabled={!draft.trim() || sending || !beats[selected]} aria-label="Send the change" className="grid size-8 place-items-center rounded-full bg-[var(--accent)] text-[var(--accent-on)] disabled:opacity-30"><ArrowUp size={16} aria-hidden="true" /></button>
                 </div>
               </div>

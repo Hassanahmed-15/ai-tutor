@@ -11,6 +11,7 @@ import {
   Accessibility,
   X,
   MonitorPlay,
+  GraduationCap,
 } from "lucide-react";
 import { AriaLockup } from "@/components/brand/AriaMark";
 import { AuthScreen } from "@/components/auth/AuthScreen";
@@ -97,21 +98,24 @@ export function WelcomePage({ onAuthenticated }: { onAuthenticated: () => void }
 
       <header className="relative z-20 mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4 sm:h-20 sm:px-6">
         <AriaLockup size={30} />
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           {/* Teachers have their own app and front door (owner 2026-12-10: two interfaces from sign-in). */}
-          <a href="/teach" className="hidden h-10 items-center rounded-full px-3 text-[0.88rem] font-medium text-[var(--hud-text-dim)] transition-colors hover:bg-[var(--hud-surface-2)] hover:text-[var(--hud-text)] sm:inline-flex" data-for-teachers="">For teachers</a>
-          <ThemeToggle />
+          <a href="/teach" aria-label="For teachers" className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border-2 border-[var(--hud-cyan)] bg-[var(--hud-cyan-glow)] px-2.5 text-[0.82rem] font-semibold text-[var(--hud-text)] shadow-[0_0_18px_-6px_var(--hud-cyan)] transition-colors hover:bg-[var(--hud-cyan)] hover:text-[var(--hud-bg)] sm:h-10 sm:px-3.5 sm:text-[0.88rem]" data-for-teachers="">
+            <GraduationCap aria-hidden="true" size={16} /> <span className="sm:hidden">Teachers</span><span className="hidden sm:inline">For teachers</span>
+          </a>
+          {/* On a phone the header keeps to one line: the theme is changed from inside the app. */}
+          <span className="hidden sm:inline-flex"><ThemeToggle /></span>
           <button
             type="button"
             onClick={() => open("login")}
-            className="h-10 rounded-full px-4 text-[0.92rem] font-medium text-[var(--hud-text)] transition-colors hover:bg-[var(--hud-surface-2)]"
+            className="h-10 shrink-0 whitespace-nowrap rounded-full px-3 text-[0.92rem] font-medium text-[var(--hud-text)] transition-colors hover:bg-[var(--hud-surface-2)] sm:px-4"
           >
             Log in
           </button>
           <button
             type="button"
             onClick={() => open("signup")}
-            className="hud-btn-primary h-10 rounded-full px-5 text-[0.92rem]"
+            className="hud-btn-primary h-10 shrink-0 whitespace-nowrap rounded-full px-4 text-[0.92rem] sm:px-5"
             style={{ borderRadius: 999 }}
           >
             Sign up

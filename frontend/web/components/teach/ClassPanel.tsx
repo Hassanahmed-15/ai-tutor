@@ -33,10 +33,10 @@ export function ClassPanel({ lessonId, published, views, hasExercise }: { lesson
     return () => window.clearInterval(t);
   }, [subs, load]);
 
-  if (!published) return <p className="px-4 py-6 text-[0.9rem] text-[var(--text-muted)]">Generate the link and share it with your class. Everyone who opens it shows up here: how much they watched{hasExercise ? ", their exercise and its marks" : ""}.</p>;
+  if (!published) return <p className="px-4 py-6 text-[0.9rem] text-[var(--text-muted)]">Share the lesson to see your class here.</p>;
   if (open) return <Review lessonId={lessonId} studentId={open} onBack={() => { setOpen(null); void load(); }} />;
   if (!rows) return <div className="grid flex-1 place-items-center"><Loader2 className="animate-spin text-[var(--text-muted)]" aria-label="Loading" /></div>;
-  if (!rows.length) return <p className="px-4 py-6 text-[0.9rem] text-[var(--text-muted)]">No one has opened the link yet.</p>;
+  if (!rows.length) return <p className="px-4 py-6 text-[0.9rem] text-[var(--text-muted)]">No one yet.</p>;
   const toMark = subs.filter((s) => s.status === "to-mark" || s.status === "to-review").length;
   const viewOf = (id: string) => views.find((v) => v.studentId === id);
   return (
