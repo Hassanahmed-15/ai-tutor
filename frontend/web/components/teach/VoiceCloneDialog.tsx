@@ -14,23 +14,22 @@ import type { TeacherProfile } from "@/lib/teach/types";
 type Take = { wav: Uint8Array; url: string; seconds: number };
 const RATE = 24000;
 
-async function toWav(blob: Blob): Promise<{ wav: Uint8Array; seconds: number; peak: number }> {
-  const ctx = new AudioContext();
-  try {
-    const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
-    const frames = Math.max(1, Math.ceil(decoded.duration * RATE));
-    const off = new OfflineAudioContext(1, frames, RATE);
-    const src = off.createBufferSource();
-    src.buffer = decoded;
-    src.connect(off.destination);
-    src.start();
-    const mono = (await off.startRendering()).getChannelData(0);
-    let peak = 0;
-    for (let i = 0; i < mono.length; i += 16) peak = Math.max(peak, Math.abs(mono[i]));
-    return { wav: wavFromSamples(mono, RATE), seconds: decoded.duration, peak };
-  } finally {
-    void ctx.close();
-  }
+/** The microphone's sound resampled to 24 kHz mono (Google's voice API takes WAV): no codec, the same in every browser. */
+async function toRate(chunks: Float32Array[], rate: number): Promise<Float32Array> {
+  const n = chunks.reduce((t, c) => t + c.length, 0);
+  const all = new Float32Array(n);
+  let at = 0;
+  for (const c of chunks) { all.set(c, at); at += c.length; }
+  if (rate === RATE || !n) return all;
+  const frames = Math.max(1, Math.ceil((n / rate) * RATE));
+  const off = new OfflineAudioContext(1, frames, RATE);
+  const buf = off.createBuffer(1, n, rate);
+  buf.copyToChannel(all, 0);
+  const src = off.createBufferSource();
+  src.buffer = buf;
+  src.connect(off.destination);
+  src.start();
+  return (await off.startRendering()).getChannelData(0);
 }
 
 function b64(bytes: Uint8Array): string {
@@ -39,60 +38,105 @@ function b64(bytes: Uint8Array): string {
   return btoa(s);
 }
 
+type Live = { stop: () => Promise<void>; cancel: () => void };
+
+/**
+ * One recording: raw sound straight from the microphone (Web Audio), so nothing has to be decoded afterwards (a
+ * MediaRecorder file the browser could not read back failed silently). While asking for the microphone it says so;
+ * while recording, a level bar shows it hears you; a blocked microphone says how to allow it.
+ */
 function Recorder({ kind, label, text, take, onTake }: { kind: "consent" | "sample"; label: string; text: string; take: Take | null; onTake: (t: Take | null) => void }) {
-  const [rec, setRec] = useState<MediaRecorder | null>(null);
+  const [state, setState] = useState<"idle" | "asking" | "recording" | "reading">("idle");
   const [secs, setSecs] = useState(0);
+  const [level, setLevel] = useState(0);
   const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const live = useRef<Live | null>(null);
   const started = useRef(0);
   useEffect(() => {
-    if (!rec) return;
+    if (state !== "recording") return;
     const t = window.setInterval(() => setSecs((Date.now() - started.current) / 1000), 200);
     return () => window.clearInterval(t);
-  }, [rec]);
+  }, [state]);
+  useEffect(() => () => live.current?.cancel(), []);
+
   const start = async () => {
     setProblem(null);
+    if (!navigator.mediaDevices?.getUserMedia) { setProblem("This browser can't record here. Open Aria in Chrome, Edge or Safari."); return; }
+    setState("asking");
+    // A permission prompt the teacher has not seen yet: say where it is instead of waiting in silence.
+    const nudge = window.setTimeout(() => setProblem("Allow the microphone: look for the prompt at the top of your browser."), 2500);
+    let stream: MediaStream;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-      const chunks: BlobPart[] = [];
-      const r = new MediaRecorder(stream);
-      r.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-      r.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        setBusy(true);
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
+    } catch (e) {
+      window.clearTimeout(nudge);
+      setState("idle");
+      const name = (e as { name?: string }).name;
+      setProblem(name === "NotAllowedError" || name === "SecurityError"
+        ? "The microphone is blocked. Click the lock or mic icon in the address bar, allow the microphone, then press Record again."
+        : name === "NotFoundError" ? "No microphone was found. Plug one in, then press Record again." : "Aria could not use your microphone. Please try again.");
+      return;
+    }
+    window.clearTimeout(nudge);
+    setProblem(null);
+    const ctx = new AudioContext();
+    await ctx.resume().catch(() => undefined);
+    const source = ctx.createMediaStreamSource(stream);
+    const node = ctx.createScriptProcessor(4096, 1, 1);
+    const chunks: Float32Array[] = [];
+    let peak = 0;
+    node.onaudioprocess = (ev) => {
+      const d = ev.inputBuffer.getChannelData(0);
+      chunks.push(new Float32Array(d));
+      let m = 0;
+      for (let i = 0; i < d.length; i += 8) m = Math.max(m, Math.abs(d[i]));
+      peak = Math.max(peak, m);
+      setLevel(m);
+    };
+    source.connect(node);
+    node.connect(ctx.destination);
+    const end = () => { node.disconnect(); source.disconnect(); stream.getTracks().forEach((t) => t.stop()); void ctx.close(); };
+    live.current = {
+      cancel: end,
+      stop: async () => {
+        end();
+        setState("reading");
         try {
-          const blob = new Blob(chunks, { type: r.mimeType || "audio/webm" });
-          const { wav, seconds, peak } = await toWav(blob);
+          const seconds = chunks.reduce((t, c) => t + c.length, 0) / ctx.sampleRate;
           const p = recordingProblem(kind, seconds, peak);
           if (p) { setProblem(p); onTake(null); return; }
+          const wav = wavFromSamples(await toRate(chunks, ctx.sampleRate), RATE);
           onTake({ wav, seconds, url: URL.createObjectURL(new Blob([wav.slice().buffer as ArrayBuffer], { type: "audio/wav" })) });
         } catch {
-          setProblem("That recording could not be read. Please try again.");
+          setProblem("That recording could not be kept. Please try again.");
         } finally {
-          setBusy(false);
+          setState("idle");
+          setLevel(0);
         }
-      };
-      started.current = Date.now();
-      setSecs(0);
-      r.start();
-      setRec(r);
-    } catch {
-      setProblem("Aria could not use your microphone. Allow it in your browser and try again.");
-    }
+      },
+    };
+    started.current = Date.now();
+    setSecs(0);
+    setState("recording");
   };
-  const stop = () => { rec?.stop(); setRec(null); };
+  const stop = () => { const l = live.current; live.current = null; void l?.stop(); };
   return (
     <div className="rounded-2xl border border-[var(--border)] bg-[var(--page)] p-4" data-voice-recorder={kind}>
       <p className="text-[0.8rem] font-semibold text-[var(--text-muted)]">{label}</p>
       <p className={`mt-1.5 leading-relaxed ${kind === "consent" ? "text-[1.05rem] font-semibold" : "text-[0.95rem]"}`}>{text}</p>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {rec ? (
-          <button type="button" onClick={stop} className="inline-flex items-center gap-1.5 rounded-full bg-[var(--danger)] px-4 py-2 text-[0.88rem] font-semibold text-white"><Square size={13} aria-hidden="true" fill="currentColor" /> Stop · {Math.floor(secs)} s</button>
+        {state === "recording" ? (
+          <>
+            <button type="button" onClick={stop} className="inline-flex items-center gap-1.5 rounded-full bg-[var(--danger)] px-4 py-2 text-[0.88rem] font-semibold text-white" data-voice-stop={kind}><Square size={13} aria-hidden="true" fill="currentColor" /> Stop · {Math.floor(secs)} s</button>
+            <span className="h-2 w-28 overflow-hidden rounded-full bg-[var(--surface-2)]" aria-label="Microphone level" data-voice-level=""><span className="block h-full rounded-full bg-[var(--accent)] transition-[width] duration-100" style={{ width: `${Math.min(100, Math.round(level * 260))}%` }} /></span>
+          </>
         ) : (
-          <button type="button" onClick={() => void start()} disabled={busy} className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 text-[0.88rem] font-semibold text-[var(--accent-on)] disabled:opacity-50" data-voice-record={kind}><Mic size={14} aria-hidden="true" /> {take ? "Record again" : "Record"}</button>
+          <button type="button" onClick={() => void start()} disabled={state !== "idle"} className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 text-[0.88rem] font-semibold text-[var(--accent-on)] disabled:opacity-60" data-voice-record={kind}>
+            {state === "asking" || state === "reading" ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Mic size={14} aria-hidden="true" />}
+            {state === "asking" ? "Starting the microphone…" : state === "reading" ? "Saving…" : take ? "Record again" : "Record"}
+          </button>
         )}
-        {busy && <Loader2 size={15} className="animate-spin text-[var(--text-muted)]" aria-label="Reading the recording" />}
-        {take && !rec && <><audio src={take.url} controls className="h-9 max-w-[220px]" /><span className="inline-flex items-center gap-1 text-[0.8rem] text-[var(--text-muted)]"><Check size={13} className="text-[var(--accent)]" aria-hidden="true" />{Math.round(take.seconds)} s</span></>}
+        {take && state === "idle" && <><audio src={take.url} controls className="h-9 max-w-[220px]" /><span className="inline-flex items-center gap-1 text-[0.8rem] text-[var(--text-muted)]"><Check size={13} className="text-[var(--accent)]" aria-hidden="true" />{Math.round(take.seconds)} s</span></>}
       </div>
       {problem && <p role="alert" className="mt-2 text-[0.85rem] text-[var(--danger)]">{problem}</p>}
     </div>
