@@ -90,7 +90,7 @@ async function editSlide(req: Request, teacherId: string, id: string, lesson: No
       const page = doc.pages[seq];
       const jpeg = await loadCanvasImage(teacherId, page.image);
       if (!jpeg) throw new Error("The slide's picture could not be found.");
-      const { narration, costUsd } = await narrateSlide(page, { title: doc.title, n: seq + 1, total: doc.pages.length, prevTitle: doc.narrations[seq - 1]?.title, fidelity: doc.fidelity, imageDataUrl: `data:image/jpeg;base64,${jpeg.toString("base64")}`, instruction, current: doc.narrations[seq] });
+      const { narration, costUsd } = await narrateSlide(page, { title: doc.title, n: seq + 1, total: doc.pages.length, prevTitle: doc.narrations[seq - 1]?.title, prevText: doc.pages[seq - 1]?.text, nextText: doc.pages[seq + 1]?.text, fidelity: doc.fidelity, imageDataUrl: `data:image/jpeg;base64,${jpeg.toString("base64")}`, instruction, current: doc.narrations[seq] });
       const beat = await slideBoard(doc, seq, narration);
       const latest = (await slidesDoc(id)) ?? doc;
       await saveSlidesDoc({ ...latest, beats: latest.beats.map((b, j) => (j === seq ? beat : b)), narrations: latest.narrations.map((x, j) => (j === seq ? narration : x)), costUsd: latest.costUsd + costUsd });

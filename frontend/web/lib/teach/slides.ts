@@ -50,19 +50,37 @@ export async function keepSlideImage(teacherId: string, id: string, n: number, d
   return name;
 }
 
-const SYSTEM = (fidelity: SlidesDoc["fidelity"]) => `You are a teacher explaining ONE of your own slides to your class, out loud, in your own voice. You see the slide as an image, and its printed lines with their places (x, y, w, h as fractions of the slide).
+const SYSTEM = (fidelity: SlidesDoc["fidelity"]) => `You are a teacher giving a LECTURE from your own slides, out loud, in your own voice. This is one slide of that lecture: you see it as an image, with its printed lines and their places (x, y, w, h as fractions of the slide), and what the slides before and after it are about.
 Reply with JSON only: {"title": "the slide's own title or a short name for it", "sentences": ["…"], "regions": [{"s": 0, "name": "what this part is", "lines": [2, 3]}]}
-- "sentences": 3–7 short spoken sentences that TEACH what this slide shows, in the slide's own order: read out its key point in plain words, then explain it so a student understands it. Simple words; keep the slide's terms and numbers exactly.
-- ${fidelity === "strict" ? "Say ONLY what is on the slide: no examples, facts, numbers or stories that are not on it. Your connecting words are yours; the content is the slide's." : "Teach from the slide first; you may add ONE short everyday example or a plainer explanation where it really helps, never a fact that contradicts the slide."}
-- "regions": for EVERY sentence, the part of the slide it is about, in the slide's reading order — by its printed line numbers ("lines"), or for a picture, chart or diagram by its box ("box": [x, y, w, h] as fractions). "s" is the 0-based sentence it goes with. The slide is revealed part by part as you speak, so together the regions should cover the whole slide (its title, every point, every picture). Never point at a part the sentence is not about.
-- A slide with nothing to teach (a title slide, "Questions?", a blank page): one or two sentences that introduce or close the lesson, and no regions.
-- Never say "this slide says" more than once; no markdown.`;
+- "sentences": 4–8 spoken sentences that TEACH this slide as part of one flowing lecture (owner: "explain it like a lecture, in a flow — don't just read the slides"):
+  - The first slide opens the lecture: say what it is about and what the students will get from it. Every later slide begins by linking from what you just taught ("So that's what we offer — now let's see exactly what's included."), never with "This slide…" or "Slide 3…".
+  - EXPLAIN, don't read: say each point in your own plain words, then what it means or why it matters, and join the points with "so", "because", "that means", "in other words". A list on the slide is grouped and explained, not read item by item. Keep the slide's terms and numbers exactly, but never read a line word for word.
+  - Talk to the class ("you", "we", "let's"), now and then with a short question you answer yourself. Spoken sentences: mostly under 20 words, some very short; vary how you link slides (not "So…" every time).
+  - Mention a picture only when it shows something worth teaching, and say what it shows; never "the visual reinforces…".
+  - Unless this is the last slide, end on a point that leads into the next one; the last slide closes the lecture by drawing its main points together.
+- ${fidelity === "strict" ? "Say ONLY what is on the slides: no examples, facts, numbers or stories that are not on them. Your explaining and linking words are yours (what a point means, why it matters, how it connects); every fact is the slide's." : "Teach from the slide first; you may add ONE short everyday example or a plainer explanation where it really helps, never a fact that contradicts the slide."}
+- "regions": for EVERY sentence about a part of the slide, that part, in the slide's reading order — by its printed line numbers ("lines"), or for a picture, chart or diagram by its box ("box": [x, y, w, h] as fractions). "s" is the 0-based sentence it goes with. The slide is revealed part by part as you speak, so together the regions should cover the whole slide (its title, every point, every picture). A linking sentence may have no region. Never point at a part the sentence is not about.
+- A slide with nothing to teach (a title slide, "Questions?", a blank page): one to three sentences that open or close the lecture, and no regions.
+- No markdown.`;
+
+/** How a slide after the first links in from the one before (by slide number, so neighbours differ). */
+const LINKS = [
+  "a question the students would now ask, answered by this slide",
+  "one short sentence recalling the last point, then where we go now",
+  "a plain \"Next, …\" or \"Now, …\" that names what this slide is about",
+  "why this slide matters after the last one",
+];
 
 /** One slide's words (and, for a change the teacher asked for, the slide's words written again). */
-export async function narrateSlide(page: SlidesDoc["pages"][number], ctx: { title: string; n: number; total: number; prevTitle?: string; fidelity: SlidesDoc["fidelity"]; imageDataUrl: string; instruction?: string; current?: SlideNarration | null }): Promise<{ narration: SlideNarration; costUsd: number }> {
+export async function narrateSlide(page: SlidesDoc["pages"][number], ctx: { title: string; n: number; total: number; prevTitle?: string; /** The printed text of the slides either side (the lecture's flow in and out of this one). */ prevText?: string; nextText?: string; fidelity: SlidesDoc["fidelity"]; imageDataUrl: string; instruction?: string; current?: SlideNarration | null }): Promise<{ narration: SlideNarration; costUsd: number }> {
   const model = plannerModel();
   const text = [
-    `Lesson: "${ctx.title}". This is slide ${ctx.n} of ${ctx.total}.${ctx.prevTitle ? ` The slide before was "${ctx.prevTitle}".` : ""}`,
+    `Lecture: "${ctx.title}". This is slide ${ctx.n} of ${ctx.total}${ctx.n === 1 ? " (the lecture opens here)" : ctx.n === ctx.total ? " (the last slide: close the lecture)" : ""}.`,
+    ...(ctx.n > 1 ? [`The slide before${ctx.prevTitle ? `, "${ctx.prevTitle}",` : ""} said: ${(ctx.prevText ?? "").replace(/\s+/g, " ").slice(0, 500) || "(a picture)"}`] : []),
+    // Slides are written four at a time and cannot see how their neighbours open: each gets its own kind of link in,
+    // so the lecture does not start every slide with the same words ("Building on…" three times in five).
+    ...(ctx.n > 1 && ctx.n < ctx.total ? [`Open this slide with ${LINKS[(ctx.n - 2) % LINKS.length]}.`] : []),
+    ...(ctx.n < ctx.total ? [`The next slide says: ${(ctx.nextText ?? "").replace(/\s+/g, " ").slice(0, 300) || "(a picture)"}`] : []),
     `Printed lines:\n${linesForModel(page.lines) || "(no printed text: read the image)"}`,
     ...(ctx.instruction ? [`Your current words for this slide: ${JSON.stringify(ctx.current ?? null)}`, `The teacher asked you to change them: "${ctx.instruction}". Change only what they asked; keep the rest.`] : []),
   ].join("\n\n");
@@ -108,7 +126,7 @@ export async function makeSlides(doc: SlidesDoc, images: string[], only?: number
       const i = todo[k];
       let narration: SlideNarration;
       try {
-        const made = await narrateSlide(doc.pages[i], { title: doc.title, n: i + 1, total: doc.pages.length, prevTitle: current.narrations[i - 1]?.title, fidelity: doc.fidelity, imageDataUrl: images[i] });
+        const made = await narrateSlide(doc.pages[i], { title: doc.title, n: i + 1, total: doc.pages.length, prevTitle: current.narrations[i - 1]?.title, prevText: doc.pages[i - 1]?.text, nextText: doc.pages[i + 1]?.text, fidelity: doc.fidelity, imageDataUrl: images[i] });
         narration = made.narration;
         current.costUsd += made.costUsd;
       } catch (e) {

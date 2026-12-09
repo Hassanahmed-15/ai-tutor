@@ -33,15 +33,20 @@ export function linesForModel(lines: SlideLine[]): string {
 export function cleanNarration(raw: unknown, lines: SlideLine[], fallbackTitle: string): SlideNarration | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
-  const sentences = (Array.isArray(r.sentences) ? r.sentences : typeof r.script === "string" ? r.script.split(/(?<=[.!?])\s+/) : [])
-    .map((s) => str(s, 400)).filter((s) => s.length > 2).slice(0, 8);
+  // A model's note to itself ("[regions?]") is never said aloud; a sentence dropped here moves its regions with it
+  // (`kept` maps the model's sentence number to ours).
+  const said = (Array.isArray(r.sentences) ? r.sentences : typeof r.script === "string" ? r.script.split(/(?<=[.!?])\s+/) : [])
+    .map((s) => str(s, 400).replace(/\s*\[[^\]]{0,40}\]\s*/g, " ").replace(/\s{2,}/g, " ").trim());
+  const kept = new Map<number, number>();
+  const sentences: string[] = [];
+  said.forEach((s, i) => { if (s.length > 2 && sentences.length < 8) { kept.set(i, sentences.length); sentences.push(s); } });
   if (sentences.length < 1) return null;
   const regions: SlideNarration["regions"] = [];
   for (const g of Array.isArray(r.regions) ? r.regions : []) {
     if (!g || typeof g !== "object") continue;
     const x = g as Record<string, unknown>;
-    const s = Math.round(Number(x.s));
-    if (!Number.isInteger(s) || s < 0 || s >= sentences.length) continue;
+    const s = kept.get(Math.round(Number(x.s))) ?? -1;
+    if (s < 0) continue;
     let box: { x: number; y: number; w: number; h: number } | null = null;
     const ids = Array.isArray(x.lines) ? x.lines.map((n) => Math.round(Number(n)) - 1).filter((i) => i >= 0 && i < lines.length) : [];
     if (ids.length) {

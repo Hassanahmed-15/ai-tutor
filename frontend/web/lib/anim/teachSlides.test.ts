@@ -61,3 +61,13 @@ test("the slide comes alive: named parts on their sentence, the other lines with
   const bare = revealOf({ ...n, regions: [] }, []);
   assert.deepEqual(bare.map((x) => [x.y, x.s]), [[0, 0], [0.3333, 1], [0.6667, 2]]);
 });
+
+test("a model's note to itself is never said, and a dropped sentence takes its regions' numbering with it", () => {
+  const n = cleanNarration({ title: "Probing", sentences: ["Next, linear probing. [regions?]", "[x]", "Search follows the same path."], regions: [
+    { s: 0, name: "title", lines: [1] },
+    { s: 2, name: "search", lines: [3] },
+  ] }, lines, "x");
+  assert.ok(n);
+  assert.deepEqual(n.sentences, ["Next, linear probing.", "Search follows the same path."]);
+  assert.deepEqual(n.regions.map((r) => [r.s, r.name]), [[0, "title"], [1, "search"]]);
+});

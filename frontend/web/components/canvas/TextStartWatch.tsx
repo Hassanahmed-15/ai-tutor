@@ -48,7 +48,13 @@ export function TextStartWatch({ panelKey, sentence, marks, pen }: { panelKey: s
       }
       return pieces.sentences;
     };
-    return reportBoardText(panelKey, (s) => marksRef.current.some((m) => m.s === s || (s === 0 && penRef.current && m.type === "heading")) || pieceStarts().has(s));
+    return reportBoardText(panelKey, (s) => {
+      // A teacher's slide (narrated slides): its parts are wiped in on the cue itself (SlideReveal), and the parts
+      // named on it draw nothing of their own — waiting for their "writing" held her voice 4 s before every
+      // sentence (owner 2026-12-10: "it pauses too much, it should flow like a lecture"). Her voice follows the cue.
+      if (marksRef.current.some((m) => m.type === "picture" && m.slide && m.reveal?.length)) return false;
+      return marksRef.current.some((m) => m.s === s || (s === 0 && penRef.current && m.type === "heading")) || pieceStarts().has(s);
+    });
   }, [panelKey]);
 
   useEffect(() => {
