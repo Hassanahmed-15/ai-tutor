@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { CheckCircle2, ClipboardList, GraduationCap, Loader2, Play } from "lucide-react";
+import { CheckCircle2, ClipboardList, GraduationCap, Loader2, Play, Volume2 } from "lucide-react";
 import { LessonPlayer } from "@/components/LessonPlayer";
 import { ExamPaper, type Pages } from "@/components/practice/ExamPaper";
 import { ExamResults } from "@/components/practice/ExamResults";
@@ -107,6 +107,7 @@ export function SharedLesson({ shareId }: { shareId: string }) {
             <p role={sendError ? "alert" : "status"} className="rounded-full bg-[var(--surface)] px-4 py-2 text-[0.9rem] shadow-lg">{sending ? "Handing in your answers…" : sendError}</p>
           </div>
         )}
+        <ReadAloud questions={ex.questions} voice={lesson.voice} />
         <ExamPaper
           plan={{ topic: ex.topic, level: ex.level, subtopics: [], count: ex.questions.length, mix: { easy: 0, medium: ex.questions.length, hard: 0 }, styles: ["mcq", "short", "worked"], minutes: null }}
           questions={ex.questions}
@@ -159,5 +160,46 @@ export function SharedLesson({ shareId }: { shareId: string }) {
         </div>
       </div>
     </main>
+  );
+}
+
+/**
+ * THE EXERCISE, READ ALOUD (owner brief: "exercise sheet … with voice over"): each question in the teacher's voice, on a
+ * tap. Its clip is made once (lib/narrationAudio.ts keeps it by voice and words) and then every student hears that one.
+ */
+function ReadAloud({ questions, voice }: { questions: StudentQuestion[]; voice: string | null }) {
+  const [playing, setPlaying] = useState<string | null>(null);
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const words = (q: StudentQuestion) => [
+    `Question ${q.n}.`, q.stem.replace(/\$/g, ""),
+    ...(q.options ? (["A", "B", "C", "D"] as const).map((k) => `${k}: ${q.options![k]}.`) : []),
+    ...q.parts.filter((p) => p.text).map((p) => `Part ${p.label}: ${p.text.replace(/\$/g, "")}`),
+  ].join(" ");
+  const play = async (q: StudentQuestion) => {
+    audio.current?.pause();
+    if (playing === q.id) { setPlaying(null); return; }
+    setPlaying(q.id);
+    try {
+      const res = await fetch("/api/tts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: words(q).slice(0, 1500), ...(voice ? { voice } : {}) }) });
+      if (!res.ok) throw new Error("no voice");
+      const a = new Audio(URL.createObjectURL(await res.blob()));
+      audio.current = a;
+      a.onended = () => setPlaying((x) => (x === q.id ? null : x));
+      await a.play();
+    } catch {
+      setPlaying(null);
+    }
+  };
+  useEffect(() => () => audio.current?.pause(), []);
+  return (
+    <div className="fixed bottom-24 left-3 z-[75] flex max-w-[calc(100vw-24px)] items-center gap-1.5 overflow-x-auto rounded-full border border-[var(--hud-line)] bg-[var(--hud-bg-2)] px-2 py-1.5 shadow-lg" aria-label="Hear the questions" data-read-aloud="">
+      <Volume2 size={15} className="ml-1 shrink-0 text-[var(--hud-cyan)]" aria-hidden="true" />
+      <span className="shrink-0 pr-1 text-[0.78rem] text-[var(--hud-text-dim)]">Listen</span>
+      {questions.map((q) => (
+        <button key={q.id} type="button" onClick={() => void play(q)} aria-pressed={playing === q.id} className={`shrink-0 rounded-full px-2.5 py-1 text-[0.78rem] font-semibold ${playing === q.id ? "bg-[var(--hud-cyan)] text-[var(--hud-bg)]" : "text-[var(--hud-text)] hover:bg-[var(--hud-surface)]"}`} data-read-q={q.id}>
+          Q{q.n}
+        </button>
+      ))}
+    </div>
   );
 }
