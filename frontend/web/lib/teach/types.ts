@@ -33,6 +33,8 @@ export type TeachLesson = {
   kind: "lesson";
   title: string;
   sessionId: string;
+  /** "Your slides, narrated" (lib/teach/slides.ts): the teacher's own slides, shown as made; its boards live there. */
+  slides?: { count: number; fidelity: "strict" | "reference" };
   /** The voice it was made in (its session's), so the studio's preview plays the narration already made. */
   voice?: string;
   /** Boards (by sequence) the teacher took out: left out of the published lesson. */

@@ -113,6 +113,12 @@ export type IllustrationStage = {
    * put up as printed, never traced by the pen, and never second-guessed by the board's look for its drawing.
    */
   fromDocument?: { page: number; caption: string };
+  /**
+   * A teacher's own slide (Teacher mode "Your slides, narrated", lib/teach/slidesRules.ts): the page shown WHOLE, as the
+   * teacher made it, filling the board at its own shape (`aspect` = width / height) — no heading, frame or tape, never
+   * cropped. Its parts are the regions Aria talks about; the pen circles each on its sentence.
+   */
+  slide?: { aspect: number };
   /** An openly licensed image found for this board (lib/canvas/boardImages.ts), shown with its credit. */
   credit?: { title: string; creator: string; license: string; sourceUrl: string; provider: string; /** Redrawn by the image model from it, not the original. */ redrawn?: boolean };
 };

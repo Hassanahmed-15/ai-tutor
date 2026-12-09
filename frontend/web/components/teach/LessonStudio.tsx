@@ -46,10 +46,13 @@ export function LessonStudio({ id }: { id: string }) {
     if (d.share) setLink((l) => l ?? `${window.location.origin}/l/${d.share.shareId}`);
     return d as Data;
   }, [id]);
+  // A lecture's boards come from its session; "Your slides, narrated" from its slides (app/api/teach/lessons/[id]/slides).
+  const isSlides = data ? Boolean(data.lesson.slides) : null;
   const loadSnap = useCallback(async () => {
-    const res = await fetch(`/api/progressive-lectures/${encodeURIComponent(id)}`, { cache: "no-store" });
+    if (isSlides === null) return;
+    const res = await fetch(isSlides ? `/api/teach/lessons/${encodeURIComponent(id)}/slides` : `/api/progressive-lectures/${encodeURIComponent(id)}`, { cache: "no-store" });
     if (res.ok) setSnap(await res.json());
-  }, [id]);
+  }, [id, isSlides]);
 
   useEffect(() => { queueMicrotask(() => { loadLesson().catch((e) => setError(e.message)); }); }, [loadLesson]);
   // The preview speaks in the voice the lesson was made in (its narration is already made in it).
@@ -60,7 +63,17 @@ export function LessonStudio({ id }: { id: string }) {
   }, [lessonVoice]);
 
   // While it is being made: the boards as they come (the same stream the lesson page listens to).
+  // Narrated slides: checked every 3 s until every slide is explained.
+  const slidesDone = Boolean(isSlides && snap?.complete);
   useEffect(() => {
+    if (!isSlides) return;
+    queueMicrotask(() => void loadSnap());
+    if (slidesDone) return;
+    const t = window.setInterval(() => { if (!editingRef.current) void loadSnap(); }, 3000);
+    return () => window.clearInterval(t);
+  }, [isSlides, slidesDone, loadSnap]);
+  useEffect(() => {
+    if (isSlides !== false) return;
     let es: EventSource | null = null;
     queueMicrotask(() => void loadSnap());
     es = new EventSource(`/api/progressive-lectures/${encodeURIComponent(id)}/events`);
@@ -73,7 +86,7 @@ export function LessonStudio({ id }: { id: string }) {
     });
     es.addEventListener("stream-error", () => es?.close());
     return () => es?.close();
-  }, [id, loadSnap]);
+  }, [id, loadSnap, isSlides]);
 
   // A change in progress: checked every 3 s until it is done, then the new board plays.
   useEffect(() => {

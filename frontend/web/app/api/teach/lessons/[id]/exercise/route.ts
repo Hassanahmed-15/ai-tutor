@@ -8,6 +8,8 @@ import { progressiveSession } from "@/lib/progressiveLectureStore";
 import { getAttachment } from "@/lib/planner/server";
 import { loadExam, saveExam } from "@/lib/practice/store";
 import { withSpendScope } from "@/lib/spend/scope";
+import { slidesAsPlan, slidesDoc } from "@/lib/teach/slides";
+import type { ProgressiveLectureSessionDoc } from "@/lib/progressiveLectureTypes";
 
 /**
  * A lesson's exercise sheet, for its teacher (lib/teach/exercise.ts):
@@ -32,6 +34,13 @@ async function own(ctx: Ctx) {
   return { me, id, lesson } as const;
 }
 
+/** What the exercise is written from: the lecture's session, or a narrated-slides lesson's slides as a plan. */
+async function lessonSource(teacherId: string, id: string, slides: boolean): Promise<ProgressiveLectureSessionDoc | null> {
+  if (!slides) return progressiveSession(teacherId, id);
+  const doc = await slidesDoc(id);
+  return doc ? (slidesAsPlan(doc) as unknown as ProgressiveLectureSessionDoc) : null;
+}
+
 async function setExercise(teacherId: string, id: string, patch: (e: LessonExercise | undefined) => LessonExercise | undefined) {
   const latest = await getLesson(teacherId, id);
   if (!latest) return null;
@@ -52,7 +61,7 @@ export async function POST(req: Request, ctx: Ctx) {
   if (o.lesson.exercise?.status === "writing" || o.lesson.exercise?.status === "changing") return NextResponse.json({ error: "The exercise is already being written." }, { status: 409 });
   const body = (await req.json().catch(() => null)) as { settings?: unknown; attachmentId?: unknown } | null;
   const settings = cleanSettings(body?.settings);
-  const session = await progressiveSession(me.id, id);
+  const session = await lessonSource(me.id, id, Boolean(o.lesson.slides));
   if (!session) return NextResponse.json({ error: "Not found" }, { status: 404 });
   // The teacher's uploaded questions (read as written by /api/planner/attach, purpose "example-questions").
   let uploaded = "";
@@ -112,7 +121,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
   }
   const instruction = cleanInstruction(body?.instruction);
   if (!instruction) return NextResponse.json({ error: "Say what to change." }, { status: 400 });
-  const session = await progressiveSession(me.id, id);
+  const session = await lessonSource(me.id, id, Boolean(o.lesson.slides));
   if (!session) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const at = new Date().toISOString();
   const saved = await setExercise(me.id, id, (e) => (e ? { ...e, status: "changing", changes: [...e.changes, { at, instruction, ok: false }].slice(-30), updatedAt: at } : e));

@@ -38,7 +38,7 @@ export type Mark =
   | { type: "note"; id: string; lines: string[]; x: number; y: number; size: number; s: number; bullet: Pt; /** Rolled off the column when a later note takes its slot (sentence number). */ until?: number; /** A written course board's line number, drawn in place of the bullet. */ num?: number; /** An equation, typeset by KaTeX within `w`. */ tex?: string; w?: number }
   | { type: "node"; id: string; cx: number; cy: number; r: number; icon?: CanvasIcon; label: string; sub?: string; color: string; s: number; glow?: string; labelY: number; labelSize: number; becomes?: Becomes }
   | { type: "arrow"; id: string; p0: Pt; c: Pt; p1: Pt; label?: string; labelAt: Pt; s: number; flow: boolean; rate?: string; color: string }
-  | { type: "picture"; id: string; rect: Rect; src?: string; paper?: string; s: number; subject: string; /** White on black, straight on the board (IllustrationStage.onBoard). */ onBoard?: boolean }
+  | { type: "picture"; id: string; rect: Rect; src?: string; paper?: string; s: number; subject: string; /** White on black, straight on the board (IllustrationStage.onBoard). */ onBoard?: boolean; /** A teacher's own slide, shown whole (IllustrationStage.slide). */ slide?: boolean }
   /** A course board's line from a note to the part of the picture it names, shown while that note's sentence is said. */
   | { type: "partLink"; id: string; from: Pt; to: Pt; s: number; until?: number }
   | { type: "part"; id: string; cx: number; cy: number; name: string; s: number; /** Its printed label on the picture (PicturePart.labelBox). */ label?: Rect }
@@ -354,9 +354,13 @@ export function layoutPanel(given: CanvasBoardSpec): PanelLayout {
   // the edge); it is never cut.
   let headingSize = course ? COURSE_HEADING_SIZE : HEADING_SIZE;
   while (headingSize > 22 && textWidth(spec.heading, headingSize * W) > PANEL_W - 110) headingSize -= 2;
+  // A teacher's own slide carries its own title: no board heading over it (IllustrationStage.slide).
+  const slide = spec.stage.kind === "illustration" && Boolean(spec.stage.slide);
   // s = -1: the heading is written while Aria is still bridging into the board, before sentence 0.
-  marks.push({ type: "heading", id: "heading", text: spec.heading, x: 48, y: course ? 70 : 66, size: headingSize, s: -1 });
-  targets.heading = { x: 48, y: (course ? 70 : 66) - headingSize, w: Math.min(PANEL_W - 96, textWidth(spec.heading, headingSize * W)), h: headingSize * 1.25, s: 0 };
+  if (!slide) {
+    marks.push({ type: "heading", id: "heading", text: spec.heading, x: 48, y: course ? 70 : 66, size: headingSize, s: -1 });
+    targets.heading = { x: 48, y: (course ? 70 : 66) - headingSize, w: Math.min(PANEL_W - 96, textWidth(spec.heading, headingSize * W)), h: headingSize * 1.25, s: 0 };
+  }
 
   // THE NOTES COLUMN IS WIPED WHEN FULL, like a teacher's board. What Aria writes as she speaks is a
   // note for most sentences. The column holds as many as fit (owner, 2026-10-23: four at a time wiped
@@ -505,7 +509,8 @@ export function layoutPanel(given: CanvasBoardSpec): PanelLayout {
       layoutFlow(spec.stage, stage, marks, add);
       break;
     case "illustration":
-      layoutIllustration(spec.stage, stage, marks, add);
+      // A slide fills the board (a small margin all round); every other picture keeps its stage.
+      layoutIllustration(spec.stage, spec.stage.slide ? { x: 14, y: 10, w: PANEL_W - 28, h: PANEL_H - 20 } : stage, marks, add);
       break;
     case "figure":
       layoutFigure(spec.stage, stage, marks, add);
@@ -1786,10 +1791,12 @@ function layoutFigure(stage: FigureStage, box: Rect, marks: Mark[], add: Add) {
 }
 
 function layoutIllustration(stage: IllustrationStage, box: Rect, marks: Mark[], add: Add) {
-  const w = Math.min(box.w, (box.h - 10) * 1.5);
-  const h = w / 1.5;
-  const rect = { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2 - 4, w, h };
-  marks.push({ type: "picture", id: "picture", rect, src: stage.src, paper: stage.paper, s: 0, subject: stage.subject, ...(stage.onBoard ? { onBoard: true } : {}) });
+  // A slide keeps its own shape, as large as the board allows; a picture is 3:2.
+  const aspect = stage.slide && Number.isFinite(stage.slide.aspect) && stage.slide.aspect > 0.2 && stage.slide.aspect < 5 ? stage.slide.aspect : 1.5;
+  const w = Math.min(box.w, (box.h - (stage.slide ? 0 : 10)) * aspect);
+  const h = w / aspect;
+  const rect = { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2 - (stage.slide ? 0 : 4), w, h };
+  marks.push({ type: "picture", id: "picture", rect, src: stage.src, paper: stage.paper, s: 0, subject: stage.subject, ...(stage.onBoard ? { onBoard: true } : {}), ...(stage.slide ? { slide: true } : {}) });
   add("picture", rect, 0);
 
   const placed: Rect[] = [];

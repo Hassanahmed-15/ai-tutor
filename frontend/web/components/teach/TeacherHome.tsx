@@ -7,12 +7,13 @@
  */
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, Check, Copy, GraduationCap, Link2, Loader2, Mic, Plus, Users } from "lucide-react";
+import { ArrowLeft, Check, Copy, GraduationCap, Link2, Loader2, Mic, Plus, Presentation, Users } from "lucide-react";
 import { ChatPlanner } from "@/components/planner/ChatPlanner";
 import { useAuth } from "@/components/auth/AuthGate";
 import { setTeachBuild } from "@/lib/teach/handoff";
 import { lessonVoiceKey, type TeacherProfile, type TeachLesson } from "@/lib/teach/types";
 import { VoiceCloneDialog } from "./VoiceCloneDialog";
+import { SlidesDialog } from "./SlidesDialog";
 
 type Row = TeachLesson & { students: number; averagePercent: number };
 
@@ -26,6 +27,7 @@ export function TeacherHome() {
   // Phase 3: asked once right after set-up, and always on the Your voice card.
   const [askVoice, setAskVoice] = useState(false);
   const [cloning, setCloning] = useState(false);
+  const [slides, setSlides] = useState(false);
 
   const load = useCallback(() => {
     fetch("/api/teach/profile").then((r) => r.json()).then((d) => { setProfile(d.profile ?? null); setSuggested(d.suggestedName ?? ""); }).catch(() => setError("Teacher mode could not be loaded."));
@@ -69,6 +71,7 @@ export function TeacherHome() {
             </div>
           </div>
         )}
+        {slides && <SlidesDialog onClose={() => setSlides(false)} />}
         {cloning && <VoiceCloneDialog onClose={() => setCloning(false)} onDone={(p) => { setProfile(p); setCloning(false); }} />}
         {profile && (
           <>
@@ -77,9 +80,14 @@ export function TeacherHome() {
                 <h2 className="text-[1.9rem] font-bold tracking-[-0.02em]">Your lessons</h2>
                 <p className="mt-1 text-[0.95rem] text-[var(--text-muted)]">Make a lesson from a topic, a PDF, your slides or photos of your notes, then share one link with your class.</p>
               </div>
-              <button type="button" onClick={() => setPlanning(true)} className="inline-flex items-center gap-2 rounded-full bg-[var(--accent)] px-5 py-2.5 text-[0.95rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)]" data-teach-new="">
-                <Plus size={17} aria-hidden="true" /> New lesson
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => setSlides(true)} className="inline-flex items-center gap-2 rounded-full border border-[var(--accent)] px-5 py-2.5 text-[0.95rem] font-semibold text-[var(--text)] hover:bg-[var(--accent-soft)]" data-teach-slides="">
+                  <Presentation size={17} aria-hidden="true" /> Narrate my slides
+                </button>
+                <button type="button" onClick={() => setPlanning(true)} className="inline-flex items-center gap-2 rounded-full bg-[var(--accent)] px-5 py-2.5 text-[0.95rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)]" data-teach-new="">
+                  <Plus size={17} aria-hidden="true" /> New lesson
+                </button>
+              </div>
             </div>
             <VoiceCard profile={profile} onChange={setProfile} onRecord={() => setCloning(true)} />
             <div className="mt-6 grid gap-3">

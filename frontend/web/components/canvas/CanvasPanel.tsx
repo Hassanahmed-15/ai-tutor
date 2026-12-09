@@ -104,7 +104,8 @@ export function CanvasPanel({ layout, spec, shownThrough, sentenceProgress, live
             forced the whole board through an extra compositing pass per frame. */}
         {/* A whiteboard is clean: no paper grain. The slate stays for the chalk theme. */}
         {chalk ? <SlateSurface /> : null}
-        <Ink points={[{ x: 48, y: 88 }, { x: 48 + (headingW + 20) * 0.5, y: 86.5 }, { x: Math.min(PANEL_W - 48, 48 + headingW + 20), y: 88.5 }]} width={4.2} color="#f59e0b" opacity={0.6} />
+        {/* The heading's rule — not under a teacher's own slide, which has no board heading (IllustrationStage.slide). */}
+        {!(spec.stage.kind === "illustration" && spec.stage.slide) && <Ink points={[{ x: 48, y: 88 }, { x: 48 + (headingW + 20) * 0.5, y: 86.5 }, { x: Math.min(PANEL_W - 48, 48 + headingW + 20), y: 88.5 }]} width={4.2} color="#f59e0b" opacity={0.6} />}
         {spec.visualFallback && <title>{spec.visualFallback.message}</title>}
         {visible.map((mark) => (
           <MarkView key={mark.id} mark={mark} layout={layout} spec={spec} shownThrough={shownThrough} sentenceProgress={sentenceProgress} vars={vars} ghostVars={ghostVars} focused={focusId === mark.id} focusId={focusId} carry={carryFrom[mark.id]} targetRect={layout.targets[mark.id]} reducedMotion={reducedMotion} chalk={chalk} cardLook={cards} cardNo={cardNumbers ? (cardNumbers.get(mark.id) ?? 0) : undefined} cardDone={doneIds?.has(mark.id)} cardOpen={openId === mark.id} pencil={pencil} />
@@ -867,8 +868,9 @@ function PictureCard({ mark, spec, chalk }: { mark: Extract<Mark, { type: "pictu
     // A course picture is already drawn: it is put up at once, not traced by the pencil (owner,
     // 2026-10-25: tracing its frame held the board in "a long pause" before anything was written).
     <g className="cv-in cv-picture" data-no-marker={isCourseBoard(spec) || (spec.stage.kind === "illustration" && spec.stage.fromDocument) ? "" : undefined}>
-      {/* On a chalkboard a picture is a photo taped to the board: a white border and two strips of tape. */}
-      {chalk && (
+      {/* On a chalkboard a picture is a photo taped to the board: a white border and two strips of tape. A teacher's
+          own slide is shown as it is: no tape. */}
+      {chalk && !mark.slide && (
         <>
           <rect x={mark.rect.x - 12} y={mark.rect.y - 12} width={mark.rect.w + 24} height={mark.rect.h + 24} rx={6} fill="#f8f6f0" />
           <rect x={mark.rect.x + 18} y={mark.rect.y - 26} width={92} height={28} fill="#efe3bf" opacity={0.82} transform={`rotate(-9 ${mark.rect.x + 64} ${mark.rect.y - 12})`} />
@@ -880,7 +882,7 @@ function PictureCard({ mark, spec, chalk }: { mark: Extract<Mark, { type: "pictu
       </clipPath>
       <rect x={mark.rect.x} y={mark.rect.y} width={mark.rect.w} height={mark.rect.h} rx={16} fill={mark.paper ?? "#f5f3ee"} />
       {mark.src ? (
-        <BoardImage key={mark.src} src={mark.src} x={mark.rect.x} y={mark.rect.y} width={mark.rect.w} height={mark.rect.h} preserveAspectRatio="xMidYMid slice" clipPath={`url(#clip-${mark.id})`} />
+        <BoardImage key={mark.src} src={mark.src} x={mark.rect.x} y={mark.rect.y} width={mark.rect.w} height={mark.rect.h} preserveAspectRatio={mark.slide ? "xMidYMid meet" : "xMidYMid slice"} clipPath={`url(#clip-${mark.id})`} />
       ) : (
         <text x={mark.rect.x + mark.rect.w / 2} y={mark.rect.y + mark.rect.h / 2} textAnchor="middle" fontSize={18} fill={MUTED}>
           {mark.subject.slice(0, 60)}
