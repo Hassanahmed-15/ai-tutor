@@ -14,9 +14,16 @@ import type { Beat } from "@/lib/lessonContent";
 import type { Share, ShareViewRow, TeachLesson } from "@/lib/teach/types";
 import { ExercisePanel } from "./ExercisePanel";
 import { ClassPanel } from "./ClassPanel";
+import { BuildView, type BuildCard } from "./BuildView";
 import { forceVoice } from "@/lib/voiceChoice";
 
-type Snapshot = { beats: Beat[]; complete: boolean; plannedBeatCount: number; topic: string; error: string | null; status: string };
+type Snapshot = {
+  beats: Beat[]; complete: boolean; plannedBeatCount: number; topic: string; error: string | null; status: string;
+  /** A lecture: every planned board and how far it is (lib/progressiveLectureTypes.ts beatStatus). */
+  beatStatus?: Array<{ sequence: number; title: string; state: string }>;
+  /** Narrated slides: every slide's own picture from the start, and whether it is explained yet. */
+  slides?: Array<{ n: number; image: string; title: string; ready: boolean }>;
+};
 type Data = { lesson: TeachLesson; share: Share | null; views: ShareViewRow[] };
 
 export function LessonStudio({ id }: { id: string }) {
@@ -152,6 +159,20 @@ export function LessonStudio({ id }: { id: string }) {
   if (error && !data) {
     return <div className="grid h-[100dvh] place-items-center bg-[var(--page)] px-6 text-center text-[var(--text)]"><div><p role="alert">{error}</p><Link href="/teach" className="mt-4 inline-block underline">Back to your lessons</Link></div></div>;
   }
+  // Every board (or slide) of the lesson, as the build view shows it while it is made and after.
+  const cards: BuildCard[] = (() => {
+    if (snap?.slides) {
+      const firstWaiting = snap.slides.findIndex((x) => !x.ready);
+      return snap.slides.map((x, i) => ({ index: i, title: x.title, image: x.image, beat: beats[i], state: x.ready ? "ready" : snap.status === "making" && firstWaiting >= 0 && i < firstWaiting + 4 ? "making" : snap.status === "making" ? "waiting" : "failed" }));
+    }
+    const n = Math.max(total, beats.length, snap?.beatStatus?.length ?? 0);
+    return Array.from({ length: n }, (_, i) => {
+      const b = beats[i];
+      const st = snap?.beatStatus?.find((x) => x.sequence === i);
+      const state: BuildCard["state"] = b ? "ready" : st?.state === "failed" ? "failed" : st && st.state !== "planned" && st.state !== "not-started" ? "making" : "waiting";
+      return { index: i, title: b?.title ?? st?.title ?? `Board ${i + 1}`, state, beat: b };
+    });
+  })();
   const lesson = data?.lesson;
   const status = !snap ? "Loading…" : snap.error ? "Something went wrong while it was made" : snap.complete ? `Ready · ${beats.length} boards` : `Being made · ${beats.length} of ${total || "?"} boards`;
   const published = Boolean(data?.share);
@@ -159,16 +180,8 @@ export function LessonStudio({ id }: { id: string }) {
   return (
     <div className="flex h-[100dvh] flex-col bg-[var(--page)] text-[var(--text)] lg:flex-row" data-lesson-studio="">
       <div className="relative min-h-[55vh] min-w-0 flex-1 overflow-hidden lg:min-h-0">
-        {beats.length && !previewing ? (
-          <div className="grid h-full place-items-center px-6 text-center" data-studio-cover="">
-            <div className="max-w-[440px]">
-              <p className="text-[0.85rem] font-semibold uppercase tracking-wide text-[var(--text-muted)]">{snap?.complete ? "Ready" : "Being made"}</p>
-              <h2 className="mt-2 text-[1.8rem] font-bold leading-tight">{lesson?.title ?? snap?.topic}</h2>
-              <button type="button" onClick={() => pick(selected)} className="mt-6 inline-flex items-center gap-2 rounded-full bg-[var(--accent)] px-6 py-3 text-[1rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)]" data-studio-preview="">
-                <Play size={17} aria-hidden="true" /> Preview
-              </button>
-            </div>
-          </div>
+        {!previewing ? (
+          <BuildView title={lesson?.title ?? snap?.topic ?? "Lesson"} cards={cards} total={cards.length} complete={Boolean(snap?.complete)} onOpen={pick} onPreview={() => pick(beats[selected] ? selected : 0)} onRetry={isSlides ? () => { void fetch(`/api/teach/lessons/${encodeURIComponent(id)}/slides`, { method: "POST" }).then(() => loadSnap()); } : undefined} />
         ) : beats.length ? (
           <LessonPlayer
             key={`studio-${playFrom.key}`}
@@ -226,6 +239,7 @@ export function LessonStudio({ id }: { id: string }) {
 
         {tab === "boards" ? (
           <>
+            {previewing && <button type="button" onClick={() => setPreviewing(false)} className="mx-3 mt-2 self-start text-[0.8rem] text-[var(--accent)] hover:underline" data-studio-all-boards="">See all boards</button>}
             <ol className="min-h-0 flex-1 overflow-y-auto px-2 py-2" aria-label="Boards">
               {Array.from({ length: Math.max(total, beats.length) }, (_, i) => {
                 const b = beats[i];

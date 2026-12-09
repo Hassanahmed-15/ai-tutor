@@ -1,6 +1,6 @@
 import "server-only";
 import type OpenAI from "openai";
-import { saveCanvasImage } from "@/lib/canvas/store";
+import { loadCanvasImage, saveCanvasImage } from "@/lib/canvas/store";
 import { getJson, putJson } from "@/lib/capture/store";
 import { costFor } from "@/lib/modelPricing";
 import { prepareNarration } from "@/lib/narrationAudio";
@@ -91,34 +91,53 @@ export async function slideBoard(doc: SlidesDoc, i: number, narration: SlideNarr
   return beat;
 }
 
-/** Every slide's words, four at a time; each board saved as soon as it is ready. */
-export async function makeSlides(doc: SlidesDoc, images: string[]): Promise<SlidesDoc> {
-  let current = doc;
+/**
+ * Every slide's words, four at a time; each board saved as soon as it is ready. ONE copy of the lesson is kept here and
+ * every save writes it, one save at a time: four workers each saving the whole file from the copy they had read lost
+ * each other's slides (2026-12-10: a 29-slide lesson kept 19, a 5-slide one lost slide 1).
+ */
+export async function makeSlides(doc: SlidesDoc, images: string[], only?: number[]): Promise<SlidesDoc> {
+  const current: SlidesDoc = { ...doc, beats: [...doc.beats], narrations: [...doc.narrations], status: "making" };
+  let saving: Promise<void> = Promise.resolve();
+  const persist = () => { saving = saving.then(() => saveSlidesDoc(current)).catch((e) => console.warn(`[teach-slides] ${doc.id} save failed:`, e)); return saving; };
+  await persist();
+  const todo = (only ?? doc.pages.map((_, i) => i)).filter((i) => i >= 0 && i < doc.pages.length);
   let next = 0;
   const worker = async () => {
-    for (let i = next++; i < doc.pages.length; i = next++) {
+    for (let k = next++; k < todo.length; k = next++) {
+      const i = todo[k];
+      let narration: SlideNarration;
       try {
-        const { narration, costUsd } = await narrateSlide(doc.pages[i], { title: doc.title, n: i + 1, total: doc.pages.length, prevTitle: current.narrations[i - 1]?.title, fidelity: doc.fidelity, imageDataUrl: images[i] });
-        const beat = await slideBoard(doc, i, narration);
-        const latest = (await slidesDoc(doc.id)) ?? current;
-        current = { ...latest, beats: latest.beats.map((b, j) => (j === i ? beat : b)), narrations: latest.narrations.map((x, j) => (j === i ? narration : x)), costUsd: latest.costUsd + costUsd };
-        await saveSlidesDoc(current);
+        const made = await narrateSlide(doc.pages[i], { title: doc.title, n: i + 1, total: doc.pages.length, prevTitle: current.narrations[i - 1]?.title, fidelity: doc.fidelity, imageDataUrl: images[i] });
+        narration = made.narration;
+        current.costUsd += made.costUsd;
       } catch (e) {
         console.warn(`[teach-slides] ${doc.id} slide ${i + 1} failed:`, e);
-        const latest = (await slidesDoc(doc.id)) ?? current;
         // A slide whose words failed still teaches: it is shown with one plain line, and can be changed in the studio.
-        const fallback: SlideNarration = { title: doc.pages[i].lines[0]?.t?.slice(0, 80) || `Slide ${i + 1}`, sentences: [`Let's look at slide ${i + 1}.`], regions: [] };
-        const beat = await slideBoard(doc, i, fallback).catch(() => null);
-        current = { ...latest, beats: latest.beats.map((b, j) => (j === i ? beat : b)), narrations: latest.narrations.map((x, j) => (j === i ? fallback : x)) };
-        await saveSlidesDoc(current);
+        narration = { title: doc.pages[i].lines[0]?.t?.slice(0, 80) || `Slide ${i + 1}`, sentences: [`Let's look at slide ${i + 1}.`], regions: [] };
       }
+      current.narrations[i] = narration;
+      current.beats[i] = await slideBoard(doc, i, narration).catch((e) => { console.warn(`[teach-slides] ${doc.id} slide ${i + 1} board failed:`, e); return null; });
+      await persist();
     }
   };
-  await Promise.all(Array.from({ length: Math.min(4, doc.pages.length) }, worker));
-  const final = (await slidesDoc(doc.id)) ?? current;
-  const done = { ...final, status: final.beats.every(Boolean) ? ("ready" as const) : ("failed" as const) };
-  await saveSlidesDoc(done);
-  return done;
+  await Promise.all(Array.from({ length: Math.min(4, todo.length) }, worker));
+  current.status = current.beats.every(Boolean) ? "ready" : "failed";
+  await persist();
+  return current;
+}
+
+/** The slides still missing (a failed or lost slide) made again, from the pictures kept in the teacher's store. */
+export async function remakeMissing(teacherId: string, doc: SlidesDoc): Promise<SlidesDoc> {
+  const missing = doc.beats.map((b, i) => (b ? -1 : i)).filter((i) => i >= 0);
+  if (!missing.length) return doc;
+  const images: string[] = [];
+  for (const [i, pg] of doc.pages.entries()) {
+    if (!missing.includes(i)) { images.push(""); continue; }
+    const jpeg = await loadCanvasImage(teacherId, pg.image);
+    images.push(jpeg ? `data:image/jpeg;base64,${jpeg.toString("base64")}` : "");
+  }
+  return makeSlides(doc, images, missing.filter((i) => images[i]));
 }
 
 /** The lesson's words as the exercise writer reads them (lib/teach/exercise.ts lessonText takes a plan like this). */

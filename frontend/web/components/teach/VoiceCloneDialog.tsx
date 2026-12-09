@@ -185,6 +185,12 @@ export function VoiceCloneDialog({ onClose, onDone }: { onClose: () => void; onD
           <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="mt-1 size-4 accent-[var(--accent)]" data-voice-agree="" />
           <span>This is my own voice, and I agree to Aria using it for my lessons.</span>
         </label>
+        {/* What is still missing, so a greyed-out button is never a puzzle (owner 2026-12-10: "I can't make my voice"). */}
+        {!busy && (!consent || !sample || !agree) && (
+          <p className="mt-3 text-[0.85rem] text-[var(--text-muted)]" data-voice-missing="">
+            {!consent ? "Record step 1 (the sentence) to continue." : !sample ? "Record step 2 (the passage) to continue." : "Tick the box to continue."}
+          </p>
+        )}
         {error && <p role="alert" className="mt-3 text-[0.88rem] text-[var(--danger)]">{error}</p>}
         <div className="mt-5 flex gap-2">
           <button type="button" onClick={() => void make()} disabled={!consent || !sample || !agree || busy} className="flex-1 rounded-full bg-[var(--accent)] py-3 text-[0.98rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)] disabled:opacity-50" data-voice-make="">{busy ? "Making your voice… (up to a minute)" : "Make my voice"}</button>
