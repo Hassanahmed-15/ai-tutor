@@ -5,7 +5,7 @@
  * (components/chats/ChatsSidebar.tsx), in a panel from the left.
  */
 import { useEffect } from "react";
-import { MessageSquare, Plus, X } from "lucide-react";
+import { MessageSquare, Plus, Presentation, X } from "lucide-react";
 import { ChatList, useChats } from "./ChatList";
 
 export function ChatsDrawer({ onClose, onOpen, onNew }: { onClose: () => void; onOpen: (id: string) => void; onNew: () => void }) {
@@ -28,6 +28,7 @@ export function ChatsDrawer({ onClose, onOpen, onNew }: { onClose: () => void; o
           <button type="button" onClick={onNew} className="flex w-full items-center gap-2 rounded-xl bg-[var(--accent)] px-3 py-2.5 text-[0.92rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)]">
             <Plus size={16} aria-hidden="true" /> New lesson
           </button>
+          <a href="/teach" className="mt-2 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-[0.9rem] hover:bg-[var(--surface-2)]"><Presentation size={16} aria-hidden="true" className="text-[var(--text-muted)]" /> Teacher mode</a>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
           <ChatList chats={chats} error={error} onOpen={onOpen} onRemove={(id) => void remove(id)} />

@@ -5,8 +5,18 @@
  */
 const KEY = "aria.voice";
 
+/**
+ * A lesson's own voice, for as long as it plays (Teacher mode, lib/teach: a student watching a teacher's link hears
+ * the teacher's voice, whatever voice the student chose; and reuses the narration already made for it). Not stored.
+ */
+let forced: string | null = null;
+export function forceVoice(key: string | null): void {
+  forced = key;
+}
+
 export function voiceChoice(): string | null {
   if (typeof window === "undefined") return null;
+  if (forced) return forced;
   try { return window.localStorage.getItem(KEY); } catch { return null; }
 }
 

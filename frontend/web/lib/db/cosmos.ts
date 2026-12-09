@@ -499,6 +499,25 @@ export function chatsContainer(): Promise<Container> {
   return chatsReady;
 }
 
+/**
+ * TEACHER MODE (lib/teach): "teach-lessons" holds each teacher's profile and lessons (partition /teacherId);
+ * "teach-shares" holds each link and its students' views (partition /shareId), so a student's open and progress
+ * are one-partition writes and the teacher's report one-partition read. Shared throughput, made on first use.
+ */
+const teachReady = new Map<string, Promise<Container>>();
+export function teachContainer(which: "teach-lessons" | "teach-shares"): Promise<Container> {
+  let ready = teachReady.get(which);
+  if (!ready) {
+    ready = (async () => {
+      const { database } = await client().databases.createIfNotExists({ id: DATABASE_ID, throughput: SHARED_THROUGHPUT });
+      const { container } = await database.containers.createIfNotExists({ id: which, partitionKey: { paths: [which === "teach-lessons" ? "/teacherId" : "/shareId"] } });
+      return container;
+    })().catch((e) => { teachReady.delete(which); throw e; });
+    teachReady.set(which, ready);
+  }
+  return ready;
+}
+
 export function knowledgeGraph(): Container {
   return client().database(DATABASE_ID).container(KNOWLEDGE_GRAPH_CONTAINER);
 }

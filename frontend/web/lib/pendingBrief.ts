@@ -40,6 +40,8 @@ export type PendingBrief = {
   planned?: PlannerResult;
   /** The saved chat this lesson belongs to (lib/chats): its planning messages are already in it. */
   chatId?: string;
+  /** A teacher's lesson (lib/teach): built as usual, then the Lesson Studio opens instead of the lecture. */
+  teacher?: boolean;
 };
 
 export type PracticeMistake = {

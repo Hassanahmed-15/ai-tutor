@@ -7,7 +7,7 @@
  * and the header's "Chats" opens the same list in a drawer (globals.css .chats-side).
  */
 import { useEffect, useState } from "react";
-import { BookOpen, GraduationCap, PanelLeftClose, PanelLeftOpen, Plus, MessageSquare } from "lucide-react";
+import { BookOpen, GraduationCap, PanelLeftClose, PanelLeftOpen, Plus, MessageSquare, Presentation } from "lucide-react";
 import { AriaMark } from "@/components/brand/AriaMark";
 import { ChatList, useChats } from "./ChatList";
 
@@ -41,6 +41,7 @@ export function ChatsSidebar({ open, onToggle, onOpen, onNew, onLibrary, activeI
         <button type="button" onClick={onToggle} className={rail} aria-label="Chats" title="Chats"><MessageSquare size={18} aria-hidden="true" /></button>
         <button type="button" onClick={onLibrary} className={rail} aria-label="Library" title="Library"><BookOpen size={18} aria-hidden="true" /></button>
         <a href="/courses" className={rail} aria-label="Courses" title="Courses"><GraduationCap size={18} aria-hidden="true" /></a>
+        <a href="/teach" className={rail} aria-label="Teacher mode" title="Teacher mode"><Presentation size={18} aria-hidden="true" /></a>
       </aside>
     );
   }
@@ -56,6 +57,7 @@ export function ChatsSidebar({ open, onToggle, onOpen, onNew, onLibrary, activeI
       <nav className="mb-2 flex flex-col gap-0.5 px-1" aria-label="Your lessons">
         <button type="button" onClick={onLibrary} className={row}><BookOpen size={16} aria-hidden="true" className="text-[var(--text-muted)]" /> Library</button>
         <a href="/courses" className={row}><GraduationCap size={16} aria-hidden="true" className="text-[var(--text-muted)]" /> Courses</a>
+        <a href="/teach" className={row} data-side-teach=""><Presentation size={16} aria-hidden="true" className="text-[var(--text-muted)]" /> Teacher mode</a>
       </nav>
       <div className="mx-3 mb-1 mt-1 flex items-center gap-2 text-[0.78rem] font-semibold text-[var(--text-muted)]">
         <MessageSquare size={14} aria-hidden="true" /> Chats

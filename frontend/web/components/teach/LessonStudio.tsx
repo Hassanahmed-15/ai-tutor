@@ -1,0 +1,294 @@
+"use client";
+
+/**
+ * THE LESSON STUDIO (/teach/lesson/[id]; lib/teach, owner 2026-12-09). The lesson plays on the left, the real player,
+ * filling in board by board while it is made. On the right: its boards (pick one, take it out or put it back), a chat
+ * to change the picked board ("add an example", "explain this more simply", "make the picture bigger") that redraws it
+ * with the real board writer, the link (Generate link / Update the link / Copy), and the students who watched.
+ */
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { ArrowLeft, ArrowUp, Check, Copy, Eye, EyeOff, Link2, Loader2, Play, RotateCcw, Users } from "lucide-react";
+import { LessonPlayer } from "@/components/LessonPlayer";
+import type { Beat } from "@/lib/lessonContent";
+import type { Share, ShareViewRow, TeachLesson } from "@/lib/teach/types";
+
+type Snapshot = { beats: Beat[]; complete: boolean; plannedBeatCount: number; topic: string; error: string | null; status: string };
+type Data = { lesson: TeachLesson; share: Share | null; views: ShareViewRow[] };
+
+export function LessonStudio({ id }: { id: string }) {
+  const [data, setData] = useState<Data | null>(null);
+  const [snap, setSnap] = useState<Snapshot | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState(0);
+  // The player restarts from a board only when the teacher picks one (or a changed board is ready).
+  const [playFrom, setPlayFrom] = useState({ index: 0, key: 0 });
+  // The player starts talking as soon as it shows, so it shows only once the teacher asks to see the lesson.
+  const [previewing, setPreviewing] = useState(false);
+  const [tab, setTab] = useState<"boards" | "students">("boards");
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [link, setLink] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const editing = data?.lesson.edits.filter((e) => e.status === "running") ?? [];
+  const editingRef = useRef(editing.length);
+  useEffect(() => { editingRef.current = editing.length; }, [editing.length]);
+
+  const loadLesson = useCallback(async () => {
+    const res = await fetch(`/api/teach/lessons/${encodeURIComponent(id)}`, { cache: "no-store" });
+    const d = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(d?.error || "This lesson could not be loaded.");
+    setData(d);
+    if (d.share) setLink((l) => l ?? `${window.location.origin}/l/${d.share.shareId}`);
+    return d as Data;
+  }, [id]);
+  const loadSnap = useCallback(async () => {
+    const res = await fetch(`/api/progressive-lectures/${encodeURIComponent(id)}`, { cache: "no-store" });
+    if (res.ok) setSnap(await res.json());
+  }, [id]);
+
+  useEffect(() => { queueMicrotask(() => { loadLesson().catch((e) => setError(e.message)); }); }, [loadLesson]);
+
+  // While it is being made: the boards as they come (the same stream the lesson page listens to).
+  useEffect(() => {
+    let es: EventSource | null = null;
+    queueMicrotask(() => void loadSnap());
+    es = new EventSource(`/api/progressive-lectures/${encodeURIComponent(id)}/events`);
+    es.addEventListener("snapshot", (ev) => {
+      const s = JSON.parse((ev as MessageEvent).data) as Snapshot;
+      // A board being changed drops out of the stream until it is ready: keep showing the lesson as it was.
+      if (editingRef.current) return;
+      setSnap(s);
+      if (s.complete) es?.close();
+    });
+    es.addEventListener("stream-error", () => es?.close());
+    return () => es?.close();
+  }, [id, loadSnap]);
+
+  // A change in progress: checked every 3 s until it is done, then the new board plays.
+  useEffect(() => {
+    if (!editing.length) return;
+    const t = window.setInterval(async () => {
+      const d = await loadLesson().catch(() => null);
+      if (d && !d.lesson.edits.some((e) => e.status === "running")) {
+        await loadSnap();
+        const last = d.lesson.edits[d.lesson.edits.length - 1];
+        if (last) { setPreviewing(true); setPlayFrom((p) => ({ index: last.sequence, key: p.key + 1 })); }
+      }
+    }, 3000);
+    return () => window.clearInterval(t);
+  }, [editing.length, loadLesson, loadSnap]);
+
+  const beats = snap?.beats ?? [];
+  const total = Math.max(snap?.plannedBeatCount ?? 0, beats.length);
+  const hidden = new Set(data?.lesson.hidden ?? []);
+
+  const pick = (i: number) => { setSelected(i); setPreviewing(true); setPlayFrom((p) => ({ index: i, key: p.key + 1 })); };
+  const toggleHidden = async (i: number) => {
+    const res = await fetch(`/api/teach/lessons/${encodeURIComponent(id)}/hide`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sequence: i, hidden: !hidden.has(i) }) });
+    const d = await res.json().catch(() => null);
+    if (res.ok && d?.lesson) setData((x) => (x ? { ...x, lesson: d.lesson } : x));
+  };
+  const send = async () => {
+    const instruction = draft.trim();
+    if (!instruction || sending) return;
+    setSending(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/teach/lessons/${encodeURIComponent(id)}/edit`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sequence: selected, instruction }) });
+      const d = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(d?.error || "That change could not be started.");
+      setDraft("");
+      setData((x) => (x ? { ...x, lesson: d.lesson } : x));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "That change could not be started.");
+    } finally {
+      setSending(false);
+    }
+  };
+  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
+  };
+  const publish = async () => {
+    setPublishing(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/teach/lessons/${encodeURIComponent(id)}/publish`, { method: "POST" });
+      const d = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(d?.error || "The link could not be made.");
+      setLink(`${window.location.origin}/l/${d.share.shareId}`);
+      setData((x) => (x ? { ...x, lesson: d.lesson, share: d.share } : x));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The link could not be made.");
+    } finally {
+      setPublishing(false);
+    }
+  };
+  const copy = () => { if (link) void navigator.clipboard?.writeText(link).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600); }); };
+
+  if (error && !data) {
+    return <div className="grid h-[100dvh] place-items-center bg-[var(--page)] px-6 text-center text-[var(--text)]"><div><p role="alert">{error}</p><Link href="/teach" className="mt-4 inline-block underline">Back to your lessons</Link></div></div>;
+  }
+  const lesson = data?.lesson;
+  const status = !snap ? "Loading…" : snap.error ? "Something went wrong while it was made" : snap.complete ? `Ready · ${beats.length} boards` : `Being made · ${beats.length} of ${total || "?"} boards`;
+  const published = Boolean(data?.share);
+
+  return (
+    <div className="flex h-[100dvh] flex-col bg-[var(--page)] text-[var(--text)] lg:flex-row" data-lesson-studio="">
+      <div className="relative min-h-[55vh] min-w-0 flex-1 overflow-hidden lg:min-h-0">
+        {beats.length && !previewing ? (
+          <div className="grid h-full place-items-center px-6 text-center" data-studio-cover="">
+            <div className="max-w-[440px]">
+              <p className="text-[0.85rem] font-semibold uppercase tracking-wide text-[var(--text-muted)]">{snap?.complete ? "Your lesson is ready" : "Your lesson is being made"}</p>
+              <h2 className="mt-2 text-[1.8rem] font-bold leading-tight">{lesson?.title ?? snap?.topic}</h2>
+              <p className="mt-2 text-[0.95rem] text-[var(--text-muted)]">Watch it as your students will. Pick any board on the right to start there, or to change it.</p>
+              <button type="button" onClick={() => pick(selected)} className="mt-6 inline-flex items-center gap-2 rounded-full bg-[var(--accent)] px-6 py-3 text-[1rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)]" data-studio-preview="">
+                <Play size={17} aria-hidden="true" /> Preview the lesson
+              </button>
+            </div>
+          </div>
+        ) : beats.length ? (
+          <LessonPlayer
+            key={`studio-${playFrom.key}`}
+            beats={beats}
+            title={lesson?.title ?? snap?.topic ?? "Lesson"}
+            startIndex={Math.min(playFrom.index, beats.length - 1)}
+            autoStart={false}
+            hasMoreBeats={!snap?.complete}
+            totalBeatCount={total || undefined}
+            onBeatIndexChange={(i) => setSelected(i)}
+            onExit={() => window.location.assign("/teach")}
+          />
+        ) : (
+          <div className="grid h-full place-items-center text-center text-[var(--text-muted)]">
+            <div><Loader2 className="mx-auto animate-spin" aria-hidden="true" /><p className="mt-3">Aria is making the first boards…</p></div>
+          </div>
+        )}
+      </div>
+
+      <aside className="flex w-full shrink-0 flex-col border-t border-[var(--border)] bg-[var(--surface)] lg:h-[100dvh] lg:w-[400px] lg:border-l lg:border-t-0" aria-label="Lesson studio">
+        <div className="flex items-center gap-2 border-b border-[var(--border)] px-4 py-3">
+          <Link href="/teach" className="grid size-9 place-items-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]" aria-label="Back to your lessons"><ArrowLeft size={17} aria-hidden="true" /></Link>
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-[1rem] font-semibold">{lesson?.title ?? "Lesson"}</h1>
+            <p className="text-[0.78rem] text-[var(--text-muted)]" data-studio-status="">{status}</p>
+          </div>
+        </div>
+
+        <div className="border-b border-[var(--border)] px-4 py-3">
+          {published && link ? (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--page)] px-3 py-2">
+                <Link2 size={15} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate text-[0.85rem]" data-studio-link="">{link}</span>
+                <button type="button" onClick={copy} className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[0.8rem] font-semibold text-[var(--accent)] hover:bg-[var(--surface-2)]">{copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}{copied ? "Copied" : "Copy"}</button>
+              </div>
+              {lesson?.changedSincePublish && (
+                <button type="button" onClick={() => void publish()} disabled={publishing || !snap?.complete} className="rounded-full bg-[var(--accent)] py-2 text-[0.88rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)] disabled:opacity-50">{publishing ? "Updating…" : "Update the link with your changes"}</button>
+              )}
+            </div>
+          ) : (
+            <button type="button" onClick={() => void publish()} disabled={publishing || !snap?.complete || editing.length > 0} className="flex w-full items-center justify-center gap-2 rounded-full bg-[var(--accent)] py-2.5 text-[0.95rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)] disabled:opacity-50" data-studio-publish="">
+              <Link2 size={16} aria-hidden="true" /> {publishing ? "Making the link…" : snap?.complete ? "Generate link" : "Generate link (when it is ready)"}
+            </button>
+          )}
+        </div>
+
+        <div className="flex border-b border-[var(--border)] px-2" role="tablist">
+          {(["boards", "students"] as const).map((t) => (
+            <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`flex-1 border-b-2 px-3 py-2.5 text-[0.88rem] font-semibold ${tab === t ? "border-[var(--accent)] text-[var(--text)]" : "border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"}`}>
+              {t === "boards" ? "Boards & changes" : <span className="inline-flex items-center gap-1.5"><Users size={14} aria-hidden="true" /> Students{data?.views.length ? ` (${data.views.length})` : ""}</span>}
+            </button>
+          ))}
+        </div>
+
+        {tab === "boards" ? (
+          <>
+            <ol className="min-h-0 flex-1 overflow-y-auto px-2 py-2" aria-label="Boards">
+              {Array.from({ length: Math.max(total, beats.length) }, (_, i) => {
+                const b = beats[i];
+                const off = hidden.has(i);
+                const busy = editing.some((e) => e.sequence === i);
+                return (
+                  <li key={i} className={`group flex items-center gap-2 rounded-lg px-2 py-1.5 ${selected === i ? "bg-[var(--surface-2)]" : ""}`} data-studio-board={i}>
+                    <button type="button" disabled={!b} onClick={() => pick(i)} className={`flex min-w-0 flex-1 items-center gap-2 text-left ${off ? "opacity-45" : ""}`}>
+                      <span className="grid size-6 shrink-0 place-items-center rounded-full border border-[var(--border-strong)] text-[0.72rem] tabular-nums">{i + 1}</span>
+                      <span className={`truncate text-[0.88rem] ${off ? "line-through" : ""}`}>{b?.title ?? "Being made…"}</span>
+                    </button>
+                    {busy && <Loader2 size={14} className="shrink-0 animate-spin text-[var(--accent)]" aria-label="Being changed" />}
+                    {b && !busy && (
+                      <>
+                        <button type="button" onClick={() => pick(i)} className="grid size-7 place-items-center rounded-md text-[var(--text-faint)] opacity-0 hover:text-[var(--text)] group-hover:opacity-100" aria-label={`Play board ${i + 1}`} title="Play from here"><Play size={13} aria-hidden="true" /></button>
+                        <button type="button" onClick={() => void toggleHidden(i)} className={`grid size-7 place-items-center rounded-md ${off ? "text-[var(--accent)]" : "text-[var(--text-faint)] opacity-0 group-hover:opacity-100"} hover:text-[var(--text)]`} aria-label={off ? `Put board ${i + 1} back` : `Take board ${i + 1} out`} title={off ? "Put it back" : "Take it out of the lesson"}>{off ? <EyeOff size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}</button>
+                      </>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+            <div className="border-t border-[var(--border)] px-3 pb-3 pt-2">
+              <History lesson={lesson} />
+              {error && <p role="alert" className="mb-2 flex items-center gap-2 text-[0.85rem] text-[var(--danger)]"><RotateCcw size={13} aria-hidden="true" />{error}</p>}
+              <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--page)] px-3 pb-2 pt-2 focus-within:border-[var(--accent)]">
+                <label htmlFor="studio-box" className="text-[0.75rem] font-semibold text-[var(--text-muted)]">Change board {selected + 1}{beats[selected] ? `: ${beats[selected].title}` : ""}</label>
+                <textarea
+                  id="studio-box"
+                  rows={2}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={onKey}
+                  disabled={!beats[selected] || editing.some((e) => e.sequence === selected)}
+                  placeholder="e.g. Add a real-life example · Explain this more simply · Make the picture bigger"
+                  className="mt-1 block w-full resize-none bg-transparent text-[0.95rem] leading-[1.45] outline-none placeholder:text-[var(--text-faint)] disabled:opacity-50"
+                />
+                <div className="flex items-center justify-between">
+                  <span className="text-[0.72rem] text-[var(--text-faint)]">Takes a minute or two. The rest of the lesson stays as it is.</span>
+                  <button type="button" onClick={() => void send()} disabled={!draft.trim() || sending || !beats[selected]} aria-label="Send the change" className="grid size-8 place-items-center rounded-full bg-[var(--accent)] text-[var(--accent-on)] disabled:opacity-30"><ArrowUp size={16} aria-hidden="true" /></button>
+                </div>
+              </div>
+            </div>
+          </>
+        ) : (
+          <Students views={data?.views ?? []} published={published} />
+        )}
+      </aside>
+    </div>
+  );
+}
+
+function History({ lesson }: { lesson?: TeachLesson }) {
+  const edits = (lesson?.edits ?? []).slice(-4);
+  if (!edits.length) return null;
+  return (
+    <ul className="mb-2 flex flex-col gap-1" aria-label="Your changes" data-studio-history="">
+      {edits.map((e) => (
+        <li key={`${e.at}-${e.sequence}`} className="flex items-start gap-2 text-[0.8rem]">
+          {e.status === "running" ? <Loader2 size={13} className="mt-0.5 shrink-0 animate-spin text-[var(--accent)]" aria-hidden="true" /> : e.ok ? <Check size={13} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" /> : <RotateCcw size={13} className="mt-0.5 shrink-0 text-[var(--danger)]" aria-hidden="true" />}
+          <span className="min-w-0 text-[var(--text-muted)]"><b className="text-[var(--text)]">Board {e.sequence + 1}:</b> {e.instruction}{e.status === "running" ? " (redrawing…)" : e.ok ? "" : ` (failed${e.error ? `: ${e.error}` : ""})`}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Students({ views, published }: { views: ShareViewRow[]; published: boolean }) {
+  if (!published) return <p className="px-4 py-6 text-[0.9rem] text-[var(--text-muted)]">Generate the link and share it with your class. Everyone who opens it shows up here, with how much they watched.</p>;
+  if (!views.length) return <p className="px-4 py-6 text-[0.9rem] text-[var(--text-muted)]">No one has opened the link yet.</p>;
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2" data-studio-students="">
+      <ul className="flex flex-col gap-1">
+        {views.map((v) => (
+          <li key={v.studentId} className="rounded-lg px-3 py-2 hover:bg-[var(--surface-2)]">
+            <div className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate text-[0.9rem] font-semibold">{v.name}</span>
+              <span className="text-[0.85rem] tabular-nums">{v.percent}%</span>
+            </div>
+            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[var(--surface-2)]"><div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${v.percent}%` }} /></div>
+            <p className="mt-1 truncate text-[0.75rem] text-[var(--text-muted)]">{v.email} · {v.boardsSeen} of {v.total} boards · {v.completed ? "finished" : `last seen ${new Date(v.lastAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`}{v.opens > 1 ? ` · opened ${v.opens}×` : ""}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

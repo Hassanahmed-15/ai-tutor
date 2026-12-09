@@ -338,6 +338,8 @@ async function generateCanvasBoard(
   revision: number,
   existing: ProgressiveBeatDoc | null,
   queuedMs?: number,
+  /** A teacher's edit (rewriteCanvasBoard): written again even though it exists, with their instruction. */
+  edit?: { feedback: string[] },
 ): Promise<void> {
   const startedAt = performance.now();
   const { id: sessionId, userId } = session;
@@ -359,7 +361,7 @@ async function generateCanvasBoard(
     error: null,
   };
 
-  let beat = canvasSpecOf(existing?.beat) ? existing!.beat! : null;
+  let beat = canvasSpecOf(existing?.beat) && !edit ? existing!.beat! : null;
   let costUsd = 0;
   let fallbackUsed = existing?.fallbackUsed ?? false;
   // A lesson from a typed prompt (no PDF, course, or video behind it): set when the board is written below.
@@ -420,7 +422,7 @@ async function generateCanvasBoard(
     const opening = sequence < CANVAS_OPENING_BOARDS;
     let written: Awaited<ReturnType<typeof writeCanvasBoard>>;
     try {
-      written = await writeCanvasBoard({ userId, sessionId, topic: session.topic, plan, index: sequence, earlier, notes: session.adaptationNotes, document, strictSource, webSources, mathsCheck: mathsOn && sequence >= 1, examiner: examiner ?? undefined, hurry, opening, subjectDomain, referenceCs, practice, code });
+      written = await writeCanvasBoard({ userId, sessionId, topic: session.topic, plan, index: sequence, earlier, notes: session.adaptationNotes, document, strictSource, webSources, mathsCheck: mathsOn && sequence >= 1, examiner: examiner ?? undefined, hurry, opening, subjectDomain, referenceCs, practice, code, ...(edit ? { feedback: edit.feedback } : {}) });
       /*
        * NO COMPROMISE ON THE ANIMATION (owner, 2026-10-25: "no need to compromise on animation and keep on
        * retrying; meanwhile the user at the board before is told the next board is being generated"). A board
@@ -1626,6 +1628,19 @@ async function fillPremium(
 
 function disabled(kind: ProgressiveVisualKind) {
   return { success: false, costUsd: 0, error: `${kind} generation is disabled; retained the live SVG fallback.` };
+}
+
+/**
+ * TEACHER MODE (lib/teach, owner 2026-12-09): one board of a canvas lecture written again with the teacher's
+ * instruction, through the same writer, checks and narration as when it was first made. The board's plan entry
+ * (its script) is revised first by the caller (app/api/teach/lessons/[id]/edit). Returns the new board's doc.
+ */
+export async function rewriteCanvasBoard(userId: string, sessionId: string, sequence: number, feedback: string[]): Promise<ProgressiveBeatDoc | null> {
+  const session = await requiredSession(userId, sessionId);
+  if (session.boardEngine !== "canvas") throw new Error("Only lessons made on the lesson board can be edited.");
+  const existing = await progressiveBeat(sessionId, sequence);
+  await generateCanvasBoard(session, sequence, (existing?.revision ?? 0) + 1, existing, undefined, { feedback });
+  return progressiveBeat(sessionId, sequence);
 }
 
 async function maybeFinalize(userId: string, sessionId: string): Promise<void> {

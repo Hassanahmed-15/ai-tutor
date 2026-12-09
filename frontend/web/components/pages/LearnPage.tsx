@@ -1273,6 +1273,8 @@ type BuildCost =
   const replayLectureIdRef = useRef<string | null>(null);
   const chatLookupRef = useRef<Promise<void> | null>(null);
   const chatLoggedRef = useRef(new Set<string>());
+  /** A teacher's lesson (lib/teach): once its build has started, the Lesson Studio opens (the build goes on server-side). */
+  const teacherBuildRef = useRef(false);
   const questionSkipsPickerRef = useRef(false);
   useEffect(() => {
     if (briefHandledRef.current) return;
@@ -1292,6 +1294,7 @@ type BuildCost =
     }
     const brief = takePendingBrief();
     chatIdRef.current = brief?.chatId ?? null;
+    teacherBuildRef.current = brief?.teacher === true;
     // Nothing handed over (a reload, a bookmark, a stray link): the front page is where a lesson
     // starts, so go there rather than show a second copy of it.
     if (!brief || (!brief.file && !brief.videoUrl && !brief.curriculum && !brief.captured && !brief.planned && !brief.topic?.trim())) {
@@ -4427,6 +4430,16 @@ type BuildCost =
    * (Back returns to the chat as it was); with the chat planner off, the typed planning cards as before.
    */
   const [followUpChat, setFollowUpChat] = useState<{ text: string; key: number } | null>(null);
+  // TEACHER MODE: the lesson is the teacher's from the moment it exists; the studio watches it build.
+  useEffect(() => {
+    if (!teacherBuildRef.current || !progressiveSessionId) return;
+    teacherBuildRef.current = false;
+    const id = progressiveSessionId;
+    void fetch("/api/teach/lessons", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: id, title: builtTopic || topic }) })
+      .catch(() => undefined)
+      .finally(() => window.location.assign(`/teach/lesson/${encodeURIComponent(id)}`));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [progressiveSessionId]);
   const chatTitle = () => builtTopic || topic || "Lesson";
   const ensureChatId = () => chatIdRef.current ?? (chatIdRef.current = newChatId());
   // The lecture started: its card in the chat (once per lecture; a replay adds nothing).

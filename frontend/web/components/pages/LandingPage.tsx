@@ -38,6 +38,7 @@ import { ChatsDrawer } from "@/components/chats/ChatsDrawer";
 import { ChatThread } from "@/components/chats/ChatThread";
 import { ChatsSidebar, SIDE_KEY } from "@/components/chats/ChatsSidebar";
 import { newChatId } from "@/lib/chats/types";
+import { takeTeachBuild } from "@/lib/teach/handoff";
 
 /**
  * A labelled header door (My map, Guide), drawn like `.home-round` but wide enough for its word. The word's size sits
@@ -206,6 +207,15 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
     setPendingLecture({ ...lecture, mode: lecture.mode ?? "standard" });
     go("learn");
   }
+
+  // TEACHER MODE (lib/teach): a lesson planned on /teach is built here, then the Lesson Studio opens.
+  useEffect(() => {
+    const planned = takeTeachBuild();
+    if (!planned) return;
+    setPendingBrief({ topic: planned.slots.topic ?? "", file: null, planned, teacher: true });
+    go("learn");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival
+  }, []);
 
   // A topic typed on the welcome page before the account existed: start that lesson now. The guide
   // waits for a later visit — this student already knows what they came for.
