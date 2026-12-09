@@ -14,6 +14,7 @@ import type { Beat } from "@/lib/lessonContent";
 import type { Share, ShareViewRow, TeachLesson } from "@/lib/teach/types";
 import { ExercisePanel } from "./ExercisePanel";
 import { ClassPanel } from "./ClassPanel";
+import { forceVoice } from "@/lib/voiceChoice";
 
 type Snapshot = { beats: Beat[]; complete: boolean; plannedBeatCount: number; topic: string; error: string | null; status: string };
 type Data = { lesson: TeachLesson; share: Share | null; views: ShareViewRow[] };
@@ -51,6 +52,12 @@ export function LessonStudio({ id }: { id: string }) {
   }, [id]);
 
   useEffect(() => { queueMicrotask(() => { loadLesson().catch((e) => setError(e.message)); }); }, [loadLesson]);
+  // The preview speaks in the voice the lesson was made in (its narration is already made in it).
+  const lessonVoice = data?.lesson.voice ?? null;
+  useEffect(() => {
+    forceVoice(lessonVoice);
+    return () => forceVoice(null);
+  }, [lessonVoice]);
 
   // While it is being made: the boards as they come (the same stream the lesson page listens to).
   useEffect(() => {

@@ -39,14 +39,25 @@ export function withVoice<T>(key: string | undefined | null, fn: () => T): T {
   return k ? scope.run(k, fn) : fn();
 }
 
-/** The voice chosen for this request or task: a known key, else "aria". */
+/**
+ * A TEACHER'S OWN VOICE (Teacher mode phase 3, lib/teach/voice.ts): cloned from their recording with their own recorded
+ * consent, its key is "v-<id>" for Gemini's "voice_<id>", so it needs no lookup wherever narration is made.
+ */
+export const CUSTOM_VOICE_KEY = /^v-[a-z0-9]{6,21}$/;
+export function customVoiceKey(voiceId: string): string | null {
+  return /^voice_[a-z0-9]{6,21}$/.test(voiceId) ? `v-${voiceId.slice("voice_".length)}` : null;
+}
+
+/** The voice chosen for this request or task: a known key (or a teacher's own voice), else "aria". */
 export function chosenVoiceKey(env: Record<string, string | undefined> = process.env): string {
   const k = scope.getStore();
+  if (k && CUSTOM_VOICE_KEY.test(k)) return k;
   return k && voiceCatalog(env).some((v) => v.key === k) ? k : "aria";
 }
 
 /** The Gemini voice id for this request or task. */
 export function chosenVoiceId(env: Record<string, string | undefined> = process.env): string {
   const key = chosenVoiceKey(env);
+  if (CUSTOM_VOICE_KEY.test(key)) return `voice_${key.slice(2)}`;
   return voiceCatalog(env).find((v) => v.key === key)?.voiceId ?? env.GEMINI_TTS_VOICE ?? "";
 }

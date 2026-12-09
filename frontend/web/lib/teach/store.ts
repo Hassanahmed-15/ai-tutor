@@ -24,11 +24,20 @@ async function read<T extends object>(which: "teach-lessons" | "teach-shares", i
 
 export const teacherProfile = (teacherId: string) => read<TeacherProfile>("teach-lessons", "profile", teacherId);
 
-export async function saveTeacherProfile(teacherId: string, fields: { displayName: string; school?: string; subject?: string }): Promise<TeacherProfile> {
+export async function saveTeacherProfile(teacherId: string, fields: { displayName?: string; school?: string; subject?: string; voice?: TeacherProfile["voice"] | null; lessonVoice?: string }): Promise<TeacherProfile> {
   const c = await teachContainer("teach-lessons");
   const now = new Date().toISOString();
   const before = await teacherProfile(teacherId);
-  const doc: TeacherProfile = { id: "profile", teacherId, kind: "profile", displayName: fields.displayName, ...(fields.school ? { school: fields.school } : {}), ...(fields.subject ? { subject: fields.subject } : {}), createdAt: before?.createdAt ?? now, updatedAt: now };
+  const voice = fields.voice === null ? undefined : fields.voice ?? before?.voice;
+  const lessonVoice = fields.lessonVoice ?? before?.lessonVoice;
+  const doc: TeacherProfile = {
+    id: "profile", teacherId, kind: "profile", displayName: fields.displayName || before?.displayName || "Teacher",
+    ...((fields.school ?? before?.school) ? { school: fields.school ?? before?.school } : {}),
+    ...((fields.subject ?? before?.subject) ? { subject: fields.subject ?? before?.subject } : {}),
+    ...(voice ? { voice } : {}),
+    ...(lessonVoice && !(lessonVoice === "own" && !voice) ? { lessonVoice } : {}),
+    createdAt: before?.createdAt ?? now, updatedAt: now,
+  };
   await c.items.upsert(doc);
   return doc;
 }

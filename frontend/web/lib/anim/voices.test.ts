@@ -41,3 +41,13 @@ test("the teachers: Aria unchanged (no style), Zara and Kai each with a style; t
   // the voice catalogue is the teachers, each on its own voice
   assert.deepEqual(voiceCatalog({ GEMINI_TTS_VOICE: "a", GEMINI_TTS_VOICE_MINAHIL: "m", GEMINI_TTS_VOICE_HASSAN: "h" }).map((v) => `${v.key}:${v.voiceId}`), ["aria:a", "zara:m", "kai:h"]);
 });
+
+test("a teacher's own voice: key v-<id> is Gemini's voice_<id>, with no catalog entry needed", async () => {
+  const { customVoiceKey } = await import("../voices");
+  assert.equal(customVoiceKey("voice_yt2w6nf63i5c"), "v-yt2w6nf63i5c");
+  assert.equal(customVoiceKey("not-a-voice"), null);
+  const env = { GEMINI_TTS_VOICE: "voice_aria" };
+  assert.equal(withVoice("v-yt2w6nf63i5c", () => chosenVoiceKey(env)), "v-yt2w6nf63i5c");
+  assert.equal(withVoice("v-yt2w6nf63i5c", () => chosenVoiceId(env)), "voice_yt2w6nf63i5c");
+  assert.equal(withVoice("v-x", () => chosenVoiceId(env)), "voice_aria", "a malformed key is no choice");
+});

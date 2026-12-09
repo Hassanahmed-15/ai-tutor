@@ -18,6 +18,10 @@ export type TeacherProfile = {
   displayName: string;
   school?: string;
   subject?: string;
+  /** Phase 3: their own cloned voice (lib/teach/voice.ts), as a lib/voices.ts key "v-<id>". */
+  voice?: { voiceId: string; key: string; createdAt: string };
+  /** The voice their lessons speak in: "own" (their voice), or a teacher key ("aria", "zara", "kai"). */
+  lessonVoice?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -29,6 +33,8 @@ export type TeachLesson = {
   kind: "lesson";
   title: string;
   sessionId: string;
+  /** The voice it was made in (its session's), so the studio's preview plays the narration already made. */
+  voice?: string;
   /** Boards (by sequence) the teacher took out: left out of the published lesson. */
   hidden: number[];
   /** Each change asked for: "running" while the board is drawn again, then "done" or "failed" (with why). */
@@ -158,4 +164,11 @@ export function cleanRevision(raw: unknown, before: BoardRevision): BoardRevisio
     }).slice(0, 16)
     : undefined;
   return { title: str(r.title, 120) || before.title, script, brief: str(r.brief, 2000) || before.brief, ...(notes?.length ? { boardNotes: notes } : before.boardNotes ? { boardNotes: before.boardNotes } : {}) };
+}
+
+/** The voice key a teacher's next lesson is made in: their own voice when chosen and cloned, else the chosen teacher. */
+export function lessonVoiceKey(p: Pick<TeacherProfile, "voice" | "lessonVoice"> | null | undefined): string | null {
+  if (!p) return null;
+  if (p.lessonVoice === "own") return p.voice?.key ?? null;
+  return p.lessonVoice && /^[a-z]{2,12}$/.test(p.lessonVoice) ? p.lessonVoice : null;
 }

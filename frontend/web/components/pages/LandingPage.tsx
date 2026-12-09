@@ -39,6 +39,7 @@ import { ChatThread } from "@/components/chats/ChatThread";
 import { ChatsSidebar, SIDE_KEY } from "@/components/chats/ChatsSidebar";
 import { newChatId } from "@/lib/chats/types";
 import { takeTeachBuild } from "@/lib/teach/handoff";
+import { forceVoice } from "@/lib/voiceChoice";
 
 /**
  * A labelled header door (My map, Guide), drawn like `.home-round` but wide enough for its word. The word's size sits
@@ -210,8 +211,11 @@ export function LandingPage({ go }: { go: (p: PageName) => void; onStart: () => 
 
   // TEACHER MODE (lib/teach): a lesson planned on /teach is built here, then the Lesson Studio opens.
   useEffect(() => {
-    const planned = takeTeachBuild();
-    if (!planned) return;
+    const build = takeTeachBuild();
+    if (!build) return;
+    const { planned, voice } = build;
+    // Made in the teacher's chosen voice (their own, once cloned): the lesson's narration is made in it.
+    if (voice) forceVoice(voice);
     setPendingBrief({ topic: planned.slots.topic ?? "", file: null, planned, teacher: true });
     go("learn");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival

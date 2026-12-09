@@ -7,17 +7,18 @@ import type { PlannerResult } from "@/lib/planner/types";
 
 const KEY = "aria.teach.build";
 
-export function setTeachBuild(result: PlannerResult): void {
-  try { window.sessionStorage.setItem(KEY, JSON.stringify({ result, at: Date.now() })); } catch { /* not carried */ }
+/** `voice`: the voice key the lesson is made in (the teacher's own voice, or a teacher's), lib/teach/types.ts lessonVoiceKey. */
+export function setTeachBuild(result: PlannerResult, voice?: string | null): void {
+  try { window.sessionStorage.setItem(KEY, JSON.stringify({ result, voice: voice ?? null, at: Date.now() })); } catch { /* not carried */ }
 }
 
-export function takeTeachBuild(): PlannerResult | null {
+export function takeTeachBuild(): { planned: PlannerResult; voice: string | null } | null {
   try {
     const raw = window.sessionStorage.getItem(KEY);
     if (!raw) return null;
     window.sessionStorage.removeItem(KEY);
-    const v = JSON.parse(raw) as { result?: PlannerResult; at?: number };
-    return v.result?.slots && typeof v.at === "number" && Date.now() - v.at < 30 * 60_000 ? v.result : null;
+    const v = JSON.parse(raw) as { result?: PlannerResult; voice?: string | null; at?: number };
+    return v.result?.slots && typeof v.at === "number" && Date.now() - v.at < 30 * 60_000 ? { planned: v.result, voice: typeof v.voice === "string" ? v.voice : null } : null;
   } catch {
     return null;
   }

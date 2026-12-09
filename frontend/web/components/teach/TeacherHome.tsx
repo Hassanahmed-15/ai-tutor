@@ -7,11 +7,12 @@
  */
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, Check, Copy, GraduationCap, Link2, Loader2, Plus, Users } from "lucide-react";
+import { ArrowLeft, Check, Copy, GraduationCap, Link2, Loader2, Mic, Plus, Users } from "lucide-react";
 import { ChatPlanner } from "@/components/planner/ChatPlanner";
 import { useAuth } from "@/components/auth/AuthGate";
 import { setTeachBuild } from "@/lib/teach/handoff";
-import type { TeacherProfile, TeachLesson } from "@/lib/teach/types";
+import { lessonVoiceKey, type TeacherProfile, type TeachLesson } from "@/lib/teach/types";
+import { VoiceCloneDialog } from "./VoiceCloneDialog";
 
 type Row = TeachLesson & { students: number; averagePercent: number };
 
@@ -22,6 +23,9 @@ export function TeacherHome() {
   const [lessons, setLessons] = useState<Row[] | null>(null);
   const [planning, setPlanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Phase 3: asked once right after set-up, and always on the Your voice card.
+  const [askVoice, setAskVoice] = useState(false);
+  const [cloning, setCloning] = useState(false);
 
   const load = useCallback(() => {
     fetch("/api/teach/profile").then((r) => r.json()).then((d) => { setProfile(d.profile ?? null); setSuggested(d.suggestedName ?? ""); }).catch(() => setError("Teacher mode could not be loaded."));
@@ -37,7 +41,7 @@ export function TeacherHome() {
           title="Plan a lesson for your class"
           learner={(learner as { learner?: unknown } | null)?.learner ?? undefined}
           onExit={() => setPlanning(false)}
-          onReady={(result) => { setTeachBuild(result); window.location.assign("/"); }}
+          onReady={(result) => { setTeachBuild(result, lessonVoiceKey(profile)); window.location.assign("/"); }}
         />
       </div>
     );
@@ -53,7 +57,19 @@ export function TeacherHome() {
       <div className="mx-auto w-full max-w-[880px] px-4 py-8 sm:px-8">
         {error && <p role="alert" className="mb-4 text-[var(--danger)]">{error}</p>}
         {profile === undefined && <div className="grid place-items-center py-20"><Loader2 className="animate-spin text-[var(--text-muted)]" aria-label="Loading" /></div>}
-        {profile === null && <Setup suggested={suggested} onDone={(p) => setProfile(p)} />}
+        {profile === null && <Setup suggested={suggested} onDone={(p) => { setProfile(p); setAskVoice(true); }} />}
+        {profile && askVoice && !profile.voice && (
+          <div className="mb-6 rounded-3xl border border-[var(--accent)] bg-[var(--accent-soft)] p-6" data-teach-ask-voice="">
+            <Mic size={24} className="text-[var(--accent)]" aria-hidden="true" />
+            <h2 className="mt-2 text-[1.3rem] font-bold">Do you want your lessons in your own voice?</h2>
+            <p className="mt-1 text-[0.92rem] text-[var(--text-muted)]">Record two short clips (about a minute) and Aria teaches your lessons in your voice. Or use one of Aria&apos;s voices: you can change this any time.</p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button type="button" onClick={() => { setAskVoice(false); setCloning(true); }} className="rounded-full bg-[var(--accent)] px-5 py-2.5 text-[0.92rem] font-semibold text-[var(--accent-on)]" data-teach-voice-yes="">Yes, record my voice</button>
+              <button type="button" onClick={() => setAskVoice(false)} className="rounded-full border border-[var(--border-strong)] px-5 py-2.5 text-[0.92rem]">Not now, use Aria&apos;s voice</button>
+            </div>
+          </div>
+        )}
+        {cloning && <VoiceCloneDialog onClose={() => setCloning(false)} onDone={(p) => { setProfile(p); setCloning(false); }} />}
         {profile && (
           <>
             <div className="flex flex-wrap items-end justify-between gap-4">
@@ -65,7 +81,8 @@ export function TeacherHome() {
                 <Plus size={17} aria-hidden="true" /> New lesson
               </button>
             </div>
-            <div className="mt-8 grid gap-3">
+            <VoiceCard profile={profile} onChange={setProfile} onRecord={() => setCloning(true)} />
+            <div className="mt-6 grid gap-3">
               {!lessons && <Loader2 className="mx-auto animate-spin text-[var(--text-muted)]" aria-label="Loading your lessons" />}
               {lessons && !lessons.length && (
                 <div className="rounded-2xl border border-dashed border-[var(--border-strong)] px-6 py-10 text-center text-[var(--text-muted)]">
@@ -141,5 +158,48 @@ function Setup({ suggested, onDone }: { suggested: string; onDone: (p: TeacherPr
       {error && <p role="alert" className="mt-3 text-[0.9rem] text-[var(--danger)]">{error}</p>}
       <button type="submit" disabled={busy || !name.trim()} className="mt-6 w-full rounded-full bg-[var(--accent)] py-3 text-[1rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)] disabled:opacity-50">{busy ? "Saving…" : "Start teaching"}</button>
     </form>
+  );
+}
+
+/** Which voice the teacher's lessons speak in: their own (once recorded) or one of Aria's teachers. */
+function VoiceCard({ profile, onChange, onRecord }: { profile: TeacherProfile; onChange: (p: TeacherProfile) => void; onRecord: () => void }) {
+  const [voices, setVoices] = useState<Array<{ key: string; label: string; hint: string }>>([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { fetch("/api/voices").then((r) => r.json()).then((d) => setVoices(d.voices ?? [])).catch(() => undefined); }, []);
+  const current = profile.lessonVoice === "own" && profile.voice ? "own" : profile.lessonVoice ?? "aria";
+  const choose = async (lessonVoice: string) => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/teach/profile", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ lessonVoice }) });
+      const d = await res.json().catch(() => null);
+      if (res.ok && d?.profile) onChange(d.profile);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const stop = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/teach/voice", { method: "DELETE" });
+      const d = await res.json().catch(() => null);
+      if (res.ok && d?.profile) onChange(d.profile);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mt-6 flex flex-wrap items-center gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-5 py-4" data-teach-voice-card="">
+      <Mic size={18} className="text-[var(--accent)]" aria-hidden="true" />
+      <div className="min-w-0 flex-1">
+        <p className="text-[0.95rem] font-semibold">Your lessons speak in</p>
+        <p className="text-[0.8rem] text-[var(--text-muted)]">{profile.voice ? "Your own voice is ready." : "Record your voice and Aria teaches in it."}</p>
+      </div>
+      <select value={current} disabled={busy} onChange={(e) => void choose(e.target.value)} className="rounded-lg border border-[var(--border-strong)] bg-[var(--page)] px-2.5 py-1.5 text-[0.88rem]" aria-label="Voice for your lessons" data-teach-voice-select="">
+        {profile.voice && <option value="own">My own voice</option>}
+        {(voices.length ? voices : [{ key: "aria", label: "Aria", hint: "" }]).map((v) => <option key={v.key} value={v.key}>{v.label}{v.hint ? ` (${v.hint})` : ""}</option>)}
+      </select>
+      <button type="button" onClick={onRecord} disabled={busy} className="rounded-full border border-[var(--border-strong)] px-3.5 py-1.5 text-[0.85rem] hover:border-[var(--accent)]" data-teach-voice-record="">{profile.voice ? "Record again" : "Record my voice"}</button>
+      {profile.voice && <button type="button" onClick={() => void stop()} disabled={busy} className="text-[0.8rem] text-[var(--text-muted)] underline-offset-2 hover:underline">Stop using my voice</button>}
+    </div>
   );
 }

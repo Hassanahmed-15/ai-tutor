@@ -37,6 +37,6 @@ export async function POST(req: Request) {
   if (existing) return NextResponse.json({ lesson: existing });
   const now = new Date().toISOString();
   const title = (typeof body?.title === "string" && body.title.trim().slice(0, 160)) || session.topic;
-  const lesson = await saveLesson({ id: sessionId, teacherId: me.id, kind: "lesson", title, sessionId, hidden: [], edits: [], createdAt: now, updatedAt: now });
+  const lesson = await saveLesson({ id: sessionId, teacherId: me.id, kind: "lesson", title, sessionId, ...(session.voice ? { voice: session.voice } : {}), hidden: [], edits: [], createdAt: now, updatedAt: now });
   return NextResponse.json({ lesson });
 }
