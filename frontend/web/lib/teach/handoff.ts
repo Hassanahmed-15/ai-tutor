@@ -12,7 +12,20 @@ export function setTeachBuild(result: PlannerResult, voice?: string | null): voi
   try { window.sessionStorage.setItem(KEY, JSON.stringify({ result, voice: voice ?? null, at: Date.now() })); } catch { /* not carried */ }
 }
 
+/**
+ * Taken once per page, and the same answer every time after (owner 2026-12-10: "Make a lesson" landed back on the
+ * home page). React runs a component's first-state function twice in development; the second call found the handoff
+ * already removed and /teach/build went straight back to /teach, so no lesson was ever built from the teacher app.
+ */
+let taken: { planned: PlannerResult; voice: string | null } | null | undefined;
+
 export function takeTeachBuild(): { planned: PlannerResult; voice: string | null } | null {
+  if (taken !== undefined) return taken;
+  taken = readTeachBuild();
+  return taken;
+}
+
+function readTeachBuild(): { planned: PlannerResult; voice: string | null } | null {
   try {
     const raw = window.sessionStorage.getItem(KEY);
     if (!raw) return null;
