@@ -1,5 +1,6 @@
 import type { LessonExercise, Marking } from "./exerciseRules";
 import type { StudentQuestion } from "../practice/types";
+import type { AskedInLesson, CheckInLesson, LessonInsightsAi } from "./classRules";
 
 /**
  * TEACHER MODE, PHASE 1 (owner brief 2026-12-09; memory teachers-mode). A teacher plans a lesson in the planning chat
@@ -17,6 +18,8 @@ export type TeacherProfile = {
   /** The name students see ("Ms Ayesha"). */
   displayName: string;
   school?: string;
+  /** The school space they joined or made (lib/teach/classRules.ts School). */
+  schoolCode?: string;
   subject?: string;
   /** Phase 3: their own cloned voice (lib/teach/voice.ts), as a lib/voices.ts key "v-<id>". */
   voice?: { voiceId: string; key: string; createdAt: string };
@@ -47,6 +50,10 @@ export type TeachLesson = {
   changedSincePublish?: boolean;
   /** Phase 2: the lesson's exercise sheet (lib/teach/exerciseRules.ts). */
   exercise?: LessonExercise;
+  /** Copied from a colleague's lesson in the school library: its boards are that lesson's, frozen (no session here). */
+  copiedFrom?: { teacherName: string; shareId: string };
+  /** Aria's last reading of the class's questions and results (the Insights tab), kept until something new comes in. */
+  insights?: LessonInsightsAi;
   createdAt: string;
   updatedAt: string;
 };
@@ -66,6 +73,8 @@ export type Share = {
   /** The exercise as published: a frozen copy of its questions (practice/exam/<examId>.json) and how it is marked. */
   exercise?: { examId: string; marking: Marking; count: number };
   closed?: boolean;
+  /** A copy of a colleague's lesson: the link it was copied from (its pictures are served through that link). */
+  sourceShareId?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -85,6 +94,9 @@ export type ShareView = {
   seen: number[];
   total: number;
   completed: boolean;
+  /** What they asked Aria while watching, and how they did on the checks in the lesson (the teacher's Insights). */
+  asked?: AskedInLesson[];
+  checks?: CheckInLesson[];
 };
 
 export type ShareViewRow = Pick<ShareView, "studentId" | "name" | "email" | "openedAt" | "lastAt" | "opens" | "completed"> & { percent: number; boardsSeen: number; total: number };

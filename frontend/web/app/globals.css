@@ -70,6 +70,16 @@ textarea {
   font: inherit;
 }
 
+/* The teacher app (components/teach, .teach-ui): its buttons and fields take the size their own classes give them.
+   The rule above is unlayered, so it beat every Tailwind text size on a button; revert-layer hands the size back to the
+   utilities (or to the base layer's inherit when a button sets none). Scoped so the student app is unchanged; the
+   shared parts inside it (the lesson player, the planning chat) are marked .teach-ui-off and keep their own look. */
+.teach-ui :is(button, select, input, textarea):not(.teach-ui-off *) {
+  font-size: revert-layer;
+  font-weight: revert-layer;
+  line-height: revert-layer;
+}
+
 ::selection {
   background: var(--accent-soft);
   color: var(--text);

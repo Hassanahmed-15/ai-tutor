@@ -8,13 +8,16 @@
  */
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowLeft, ArrowUp, Check, Copy, Eye, EyeOff, Link2, Loader2, Play, RotateCcw, Users } from "lucide-react";
+import { ArrowLeft, ArrowUp, BarChart3, BookCopy, CalendarPlus, Check, Copy, Eye, EyeOff, Link2, Loader2, Play, RotateCcw, Users } from "lucide-react";
 import { LessonPlayer } from "@/components/LessonPlayer";
 import type { Beat } from "@/lib/lessonContent";
 import type { Share, ShareViewRow, TeachLesson } from "@/lib/teach/types";
 import { ExercisePanel } from "./ExercisePanel";
 import { ClassPanel } from "./ClassPanel";
 import { BuildView, type BuildCard } from "./BuildView";
+import { InsightsPanel } from "./InsightsPanel";
+import { AssignDialog } from "./AssignDialog";
+import { ShareRow } from "./ui";
 import { forceVoice } from "@/lib/voiceChoice";
 
 type Snapshot = {
@@ -24,7 +27,9 @@ type Snapshot = {
   /** Narrated slides: every slide's own picture from the start, and whether it is explained yet. */
   slides?: Array<{ n: number; image: string; title: string; ready: boolean }>;
 };
-type Data = { lesson: TeachLesson; share: Share | null; views: ShareViewRow[] };
+type Data = { lesson: TeachLesson; share: Share | null; views: ShareViewRow[]; /** A copy of a colleague's lesson: its frozen boards. */ beats?: Beat[] };
+type Tab = "boards" | "exercise" | "students" | "insights";
+const TABS: Tab[] = ["boards", "exercise", "students", "insights"];
 
 export function LessonStudio({ id }: { id: string }) {
   const [data, setData] = useState<Data | null>(null);
@@ -35,7 +40,9 @@ export function LessonStudio({ id }: { id: string }) {
   const [playFrom, setPlayFrom] = useState({ index: 0, key: 0 });
   // The player starts talking as soon as it shows, so it shows only once the teacher asks to see the lesson.
   const [previewing, setPreviewing] = useState(false);
-  const [tab, setTab] = useState<"boards" | "exercise" | "students">("boards");
+  // ?tab=insights (Home's questions, a class's assignment) or ?tab=students (work to mark) opens that tab.
+  const [tab, setTab] = useState<Tab>(() => { try { const t = new URLSearchParams(window.location.search).get("tab"); return TABS.includes(t as Tab) ? (t as Tab) : "boards"; } catch { return "boards"; } });
+  const [assigning, setAssigning] = useState(false);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -50,11 +57,14 @@ export function LessonStudio({ id }: { id: string }) {
     const d = await res.json().catch(() => null);
     if (!res.ok) throw new Error(d?.error || "This lesson could not be loaded.");
     setData(d);
+    // A colleague's lesson, copied: its boards are frozen on its link (no session, nothing being made).
+    if (d.lesson?.copiedFrom) setSnap({ beats: d.beats ?? [], complete: true, plannedBeatCount: (d.beats ?? []).length, topic: d.lesson.title, error: null, status: "ready" });
     if (d.share) setLink((l) => l ?? `${window.location.origin}/l/${d.share.shareId}`);
     return d as Data;
   }, [id]);
   // A lecture's boards come from its session; "Your slides, narrated" from its slides (app/api/teach/lessons/[id]/slides).
-  const isSlides = data ? Boolean(data.lesson.slides) : null;
+  const isCopy = Boolean(data?.lesson.copiedFrom);
+  const isSlides = data ? (isCopy ? null : Boolean(data.lesson.slides)) : null;
   const loadSnap = useCallback(async () => {
     if (isSlides === null) return;
     const res = await fetch(isSlides ? `/api/teach/lessons/${encodeURIComponent(id)}/slides` : `/api/progressive-lectures/${encodeURIComponent(id)}`, { cache: "no-store" });
@@ -178,11 +188,12 @@ export function LessonStudio({ id }: { id: string }) {
   const published = Boolean(data?.share);
 
   return (
-    <div className="flex h-[100dvh] flex-col bg-[var(--page)] text-[var(--text)] lg:flex-row" data-lesson-studio="">
+    <div className="teach-ui flex h-[100dvh] flex-col bg-[var(--page)] text-[var(--text)] lg:flex-row" data-lesson-studio="">
       <div className="relative min-h-[55vh] min-w-0 flex-1 overflow-hidden lg:min-h-0">
         {!previewing ? (
           <BuildView title={lesson?.title ?? snap?.topic ?? "Lesson"} cards={cards} total={cards.length} complete={Boolean(snap?.complete)} onOpen={pick} onPreview={() => pick(beats[selected] ? selected : 0)} onRetry={isSlides ? () => { void fetch(`/api/teach/lessons/${encodeURIComponent(id)}/slides`, { method: "POST" }).then(() => loadSnap()); } : undefined} />
         ) : beats.length ? (
+          <div className="teach-ui-off contents">
           <LessonPlayer
             key={`studio-${playFrom.key}`}
             beats={beats}
@@ -194,6 +205,7 @@ export function LessonStudio({ id }: { id: string }) {
             onBeatIndexChange={(i) => setSelected(i)}
             onExit={() => window.location.assign("/teach")}
           />
+          </div>
         ) : (
           <div className="grid h-full place-items-center text-center text-[var(--text-muted)]">
             <div><Loader2 className="mx-auto animate-spin" aria-hidden="true" /><p className="mt-3">Aria is making the first boards…</p></div>
@@ -218,6 +230,10 @@ export function LessonStudio({ id }: { id: string }) {
                 <span className="min-w-0 flex-1 truncate text-[0.85rem]" data-studio-link="">{link}</span>
                 <button type="button" onClick={copy} className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[0.8rem] font-semibold text-[var(--accent)] hover:bg-[var(--surface-2)]">{copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}{copied ? "Copied" : "Copy"}</button>
               </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <ShareRow url={link} title={lesson?.title ?? "Lesson"} message={`Today's lesson: "${lesson?.title ?? "Lesson"}"`} compact />
+                <button type="button" onClick={() => setAssigning(true)} className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-3 py-1.5 text-[0.8rem] font-semibold hover:bg-[var(--accent)] hover:text-[var(--accent-on)]" data-studio-assign=""><CalendarPlus size={14} aria-hidden="true" /> Assign to class</button>
+              </div>
               {lesson?.changedSincePublish && (
                 <button type="button" onClick={() => void publish()} disabled={publishing || !snap?.complete} className="rounded-full bg-[var(--accent)] py-2 text-[0.88rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)] disabled:opacity-50">{publishing ? "Updating…" : "Update the link"}</button>
               )}
@@ -230,9 +246,9 @@ export function LessonStudio({ id }: { id: string }) {
         </div>
 
         <div className="flex border-b border-[var(--border)] px-2" role="tablist">
-          {(["boards", "exercise", "students"] as const).map((t) => (
-            <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`flex-1 border-b-2 px-2 py-2.5 text-[0.85rem] font-semibold ${tab === t ? "border-[var(--accent)] text-[var(--text)]" : "border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"}`}>
-              {t === "boards" ? "Boards" : t === "exercise" ? "Exercise" : <span className="inline-flex items-center gap-1.5"><Users size={14} aria-hidden="true" /> Class{data?.views.length ? ` (${data.views.length})` : ""}</span>}
+          {TABS.filter((t) => !(isCopy && t === "exercise")).map((t) => (
+            <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`flex-1 whitespace-nowrap border-b-2 px-1.5 py-2.5 text-[0.82rem] font-semibold ${tab === t ? "border-[var(--accent)] text-[var(--text)]" : "border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"}`}>
+              {t === "boards" ? "Boards" : t === "exercise" ? "Exercise" : t === "insights" ? <span className="inline-flex items-center gap-1.5" data-studio-tab-insights=""><BarChart3 size={14} aria-hidden="true" /> Insights</span> : <span className="inline-flex items-center gap-1.5"><Users size={14} aria-hidden="true" /> Class{data?.views.length ? ` (${data.views.length})` : ""}</span>}
             </button>
           ))}
         </div>
@@ -252,7 +268,7 @@ export function LessonStudio({ id }: { id: string }) {
                       <span className={`truncate text-[0.88rem] ${off ? "line-through" : ""}`}>{b?.title ?? "Being made…"}</span>
                     </button>
                     {busy && <Loader2 size={14} className="shrink-0 animate-spin text-[var(--accent)]" aria-label="Being changed" />}
-                    {b && !busy && (
+                    {b && !busy && !isCopy && (
                       <>
                         <button type="button" onClick={() => pick(i)} className="grid size-7 place-items-center rounded-md text-[var(--text-faint)] opacity-0 hover:text-[var(--text)] group-hover:opacity-100" aria-label={`Play board ${i + 1}`} title="Play from here"><Play size={13} aria-hidden="true" /></button>
                         <button type="button" onClick={() => void toggleHidden(i)} className={`grid size-7 place-items-center rounded-md ${off ? "text-[var(--accent)]" : "text-[var(--text-faint)] opacity-0 group-hover:opacity-100"} hover:text-[var(--text)]`} aria-label={off ? `Put board ${i + 1} back` : `Take board ${i + 1} out`} title={off ? "Put it back" : "Take it out of the lesson"}>{off ? <EyeOff size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}</button>
@@ -262,6 +278,9 @@ export function LessonStudio({ id }: { id: string }) {
                 );
               })}
             </ol>
+            {isCopy ? (
+              <p className="flex items-start gap-2 border-t border-[var(--border)] px-4 py-3 text-[0.82rem] text-[var(--text-muted)]" data-studio-copy-note=""><BookCopy size={14} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />{lesson?.copiedFrom?.teacherName}&apos;s lesson from your school library. Its boards stay as they made them; your students&apos; numbers are yours.</p>
+            ) : (
             <div className="border-t border-[var(--border)] px-3 pb-3 pt-2">
               <History lesson={lesson} />
               {error && <p role="alert" className="mb-2 flex items-center gap-2 text-[0.85rem] text-[var(--danger)]"><RotateCcw size={13} aria-hidden="true" />{error}</p>}
@@ -283,13 +302,17 @@ export function LessonStudio({ id }: { id: string }) {
                 </div>
               </div>
             </div>
+            )}
           </>
         ) : tab === "exercise" ? (
           <ExercisePanel lessonId={id} onChanged={() => void loadLesson().catch(() => undefined)} />
+        ) : tab === "insights" ? (
+          <InsightsPanel lessonId={id} onPlayBoard={(i) => { if (beats[i]) pick(i); }} />
         ) : (
           <ClassPanel lessonId={id} published={published} views={data?.views ?? []} hasExercise={Boolean(data?.share?.exercise || lesson?.exercise?.examId)} />
         )}
       </aside>
+      {assigning && <AssignDialog lesson={{ id, title: lesson?.title ?? "Lesson" }} onClose={() => setAssigning(false)} onDone={() => { setAssigning(false); void loadLesson().catch(() => undefined); }} />}
     </div>
   );
 }

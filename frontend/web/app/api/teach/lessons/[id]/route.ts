@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { caller } from "@/lib/teach/server";
-import { getLesson, getShare, listViews } from "@/lib/teach/store";
+import { getLesson, getShare, listViews, publishedLesson } from "@/lib/teach/store";
 import { isSessionId, viewRow } from "@/lib/teach/types";
 
 /** GET /api/teach/lessons/[id] — one lesson for its teacher: the lesson, its link, and every student's watching. */
@@ -16,5 +16,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   if (!lesson) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const share = lesson.shareId ? await getShare(lesson.shareId) : null;
   const views = share ? (await listViews(share.shareId)).map(viewRow) : [];
-  return NextResponse.json({ lesson, share, views });
+  // A copy of a colleague's lesson has no session: its boards are the frozen ones on its link.
+  const beats = lesson.copiedFrom && share ? (await publishedLesson(share).catch(() => null))?.beats ?? [] : undefined;
+  return NextResponse.json({ lesson, share, views, ...(beats ? { beats } : {}) });
 }

@@ -29,9 +29,13 @@ export function SharedLesson({ shareId }: { shareId: string }) {
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const sent = useRef(new Set<number>());
+  const askedSent = useRef(new Set<string>());
+  // Opened from the student's class page (/c/<code>): a way back to it.
+  const [fromClass] = useState(() => { try { const c = new URLSearchParams(window.location.search).get("c"); return c && /^[A-Z2-9]{6}$/.test(c) ? c : null; } catch { return null; } });
 
   useEffect(() => {
-    fetch(`/api/l/${encodeURIComponent(shareId)}`, { cache: "no-store" })
+    const preview = (() => { try { return new URLSearchParams(window.location.search).get("preview") === "1"; } catch { return false; } })();
+    fetch(`/api/l/${encodeURIComponent(shareId)}${preview ? "?preview=1" : ""}`, { cache: "no-store" })
       .then(async (r) => { const d = await r.json().catch(() => null); if (!r.ok) throw new Error(d?.error || "This lesson could not be opened."); return d as Lesson; })
       .then((d) => { setLesson(d); setStatus(d.submission?.status ?? null); forceVoice(d.voice); })
       .catch((e) => setError(e instanceof Error ? e.message : "This lesson could not be opened."));
@@ -65,6 +69,22 @@ export function SharedLesson({ shareId }: { shareId: string }) {
     sent.current.add(i);
     report({ index: i });
   };
+  // What they ask Aria and how they do on the lesson's checks: for the teacher's Insights (never the answers' text).
+  const postAsked = (body: { index: number; question?: string; correct?: boolean }) => {
+    if (!lesson || lesson.own) return;
+    void fetch(`/api/l/${encodeURIComponent(shareId)}/asked`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), keepalive: true }).catch(() => undefined);
+  };
+  const onAsked = (asked: Array<{ id: string; index: number; question: string }>) => {
+    for (const a of asked) {
+      if (askedSent.current.has(a.id) || !a.question.trim()) continue;
+      askedSent.current.add(a.id);
+      postAsked({ index: a.index, question: a.question });
+    }
+  };
+  const onCheck = (c: { beatId: string; question: string; correct: boolean }) => {
+    const index = lesson?.beats.findIndex((b) => (b as { id?: string }).id === c.beatId) ?? -1;
+    if (index >= 0) postAsked({ index, correct: c.correct, question: c.question });
+  };
   const handIn = async (answers: Answers, pages: Pages | null) => {
     setSending(true);
     setSendError(null);
@@ -93,6 +113,8 @@ export function SharedLesson({ shareId }: { shareId: string }) {
         title={lesson.title}
         autoStart
         onBeatIndexChange={reached}
+        onAskedNotes={onAsked}
+        onCheckAnswer={onCheck}
         onComplete={() => { reached(lesson.beats.length - 1); report({ completed: true }); setPhase("done"); }}
         onExit={() => setPhase("done")}
       />
@@ -156,7 +178,8 @@ export function SharedLesson({ shareId }: { shareId: string }) {
               <ClipboardList size={17} aria-hidden="true" /> {handedIn ? exerciseLine : `Do the exercise · ${exerciseLine}`}
             </button>
           )}
-          {phase !== "intro" && <Link href="/" className="mt-1 text-[0.9rem] text-[var(--text-muted)] underline-offset-2 hover:underline">Go to Aria</Link>}
+          {fromClass && <Link href={`/c/${fromClass}`} className="mt-1 text-[0.9rem] font-semibold text-[var(--accent)] underline-offset-2 hover:underline" data-shared-back-class="">Back to your class</Link>}
+          {phase !== "intro" && !fromClass && <Link href="/" className="mt-1 text-[0.9rem] text-[var(--text-muted)] underline-offset-2 hover:underline">Go to Aria</Link>}
         </div>
       </div>
     </main>
