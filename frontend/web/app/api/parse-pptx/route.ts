@@ -562,8 +562,11 @@ export async function POST(req: NextRequest) {
    * has to fit. Two formats, one road, one limit; a number that differed between them would be a
    * difference the student has to discover rather than one the product means.
    */
-  if (exceedsPageLimit(slideFiles.length)) {
-    return NextResponse.json({ error: tooManyPagesMessage(slideFiles.length, "slide") }, { status: 413 });
+  // A teacher's deck read by the planning chat (app/api/planner/attach, an in-process request) may be longer.
+  const internal = new URL(req.url).host === "planner.local";
+  const limit = internal && Number(req.headers.get("x-teach-max-pages")) > 0 ? Math.min(50, Number(req.headers.get("x-teach-max-pages"))) : undefined;
+  if (exceedsPageLimit(slideFiles.length, limit)) {
+    return NextResponse.json({ error: tooManyPagesMessage(slideFiles.length, "slide", limit) }, { status: 413 });
   }
 
   // Extract deck title from core properties

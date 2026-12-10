@@ -828,7 +828,11 @@ export async function parsePdfForm(formData: FormData, options: {
   renderDpi?: number;
   /** A photographed page (phone capture): transcribed as possibly handwritten (PHOTO_NOTE). */
   photo?: boolean;
+  /** A teacher's upload (lib/documentLimits.ts TEACHER_DOCUMENT_LIMITS): more pages and text than a student's. */
+  limits?: { MAX_PAGES: number; MAX_PDF_TEXT_CHARS: number };
 } = {}): Promise<NextResponse> {
+  const maxPages = options.limits?.MAX_PAGES ?? MAX_PAGES;
+  const maxText = options.limits?.MAX_PDF_TEXT_CHARS ?? DOCUMENT_LIMITS.MAX_PDF_TEXT_CHARS;
   // Each stage's time, logged once the lesson plan is built.
   const stageTimes: string[] = [];
   let stageStart = Date.now();
@@ -919,8 +923,8 @@ export async function parsePdfForm(formData: FormData, options: {
   // (also checked when the page picker opened — lib/documentLimits.ts), and kept for the chat below.
   const allPageTexts = await pdfPageTexts(pythonBytes).catch(() => [] as string[]);
   const textCharacters = textLength(allPageTexts);
-  if (exceedsTextLimit(textCharacters)) {
-    return NextResponse.json({ error: tooMuchTextMessage(textCharacters) }, { status: 413 });
+  if (exceedsTextLimit(textCharacters, maxText)) {
+    return NextResponse.json({ error: tooMuchTextMessage(textCharacters, maxText) }, { status: 413 });
   }
 
   let metadataTitle = "";
@@ -957,12 +961,12 @@ export async function parsePdfForm(formData: FormData, options: {
    * welcome as long as the student picks which of its pages to learn (the picker opens files up to
    * MAX_PREVIEW_PAGES). A 21-page lecture deck used to be refused before a page could be chosen.
    */
-  if (scopedPages.length > MAX_PAGES || (scopedPages.length === 0 && exceedsPageLimit(pdf.numPages))) {
-    return NextResponse.json({ error: selectFewerPagesMessage(pdf.numPages, scopedPages.length) }, { status: 413 });
+  if (scopedPages.length > maxPages || (scopedPages.length === 0 && exceedsPageLimit(pdf.numPages, maxPages))) {
+    return NextResponse.json({ error: selectFewerPagesMessage(pdf.numPages, scopedPages.length, maxPages) }, { status: 413 });
   }
 
   // A long document is rasterised only where the student chose; a short one exactly as before.
-  const pythonPages = await renderPdfWithPython(pythonBytes, options.renderDpi, VISION_DPI, exceedsPageLimit(pdf.numPages) ? scopedPages : undefined);
+  const pythonPages = await renderPdfWithPython(pythonBytes, options.renderDpi, VISION_DPI, exceedsPageLimit(pdf.numPages, maxPages) ? scopedPages : undefined);
 
 
   /**
@@ -992,8 +996,8 @@ export async function parsePdfForm(formData: FormData, options: {
     : Array.from({ length: pdf.numPages }, (_, index) => index + 1);
 
   // The selection check above guarantees this; kept as a cheap assertion of that invariant.
-  if (pageNumbers.length > MAX_PAGES) {
-    return NextResponse.json({ error: selectFewerPagesMessage(pdf.numPages, scopedPages.length) }, { status: 413 });
+  if (pageNumbers.length > maxPages) {
+    return NextResponse.json({ error: selectFewerPagesMessage(pdf.numPages, scopedPages.length, maxPages) }, { status: 413 });
   }
   /**
    * THE WHOLE DOCUMENT'S TEXT, KEPT BEFORE THE SCOPE FILTER THROWS IT AWAY.

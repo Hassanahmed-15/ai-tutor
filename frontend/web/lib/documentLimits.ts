@@ -32,18 +32,29 @@ export const DOCUMENT_LIMITS = {
   MAX_PDF_TEXT_CHARS: 30_000,
 } as const;
 
+/**
+ * TEACHERS' LIMITS (owner 2026-12-10: "20 pages is far too few — about 50, for teachers only for now"). A teacher's
+ * lesson is planned from a section-by-section digest of the whole file (lib/planner/attachments.ts digestOf) and each
+ * board is written from its own pages in full (lib/progressiveLectureWorker.ts sourceContext), so a longer file keeps
+ * its context; the student app keeps DOCUMENT_LIMITS.
+ */
+export const TEACHER_DOCUMENT_LIMITS = { MAX_PAGES: 50, MAX_PDF_TEXT_CHARS: 100_000 } as const;
+
+/** The page and text limits for one upload: a teacher's, or everyone else's. */
+export const limitsFor = (teacher: boolean) => (teacher ? TEACHER_DOCUMENT_LIMITS : { MAX_PAGES: DOCUMENT_LIMITS.MAX_PAGES, MAX_PDF_TEXT_CHARS: DOCUMENT_LIMITS.MAX_PDF_TEXT_CHARS });
+
 /** The message shown when a PDF has more text than one lesson can read. */
-export function tooMuchTextMessage(actual: number): string {
+export function tooMuchTextMessage(actual: number, limit: number = DOCUMENT_LIMITS.MAX_PDF_TEXT_CHARS): string {
   return (
     `This PDF has ${actual.toLocaleString("en-US")} characters of text, and the limit is ` +
-    `${DOCUMENT_LIMITS.MAX_PDF_TEXT_CHARS.toLocaleString("en-US")}. Aria reads the whole document, so it has to fit. ` +
+    `${limit.toLocaleString("en-US")}. Aria reads the whole document, so it has to fit. ` +
     `Upload a shorter file, or split this one and upload the part you want to learn.`
   );
 }
 
 /** True when a PDF with this much text must be refused. */
-export function exceedsTextLimit(characters: number): boolean {
-  return Number.isFinite(characters) && characters > DOCUMENT_LIMITS.MAX_PDF_TEXT_CHARS;
+export function exceedsTextLimit(characters: number, limit: number = DOCUMENT_LIMITS.MAX_PDF_TEXT_CHARS): boolean {
+  return Number.isFinite(characters) && characters > limit;
 }
 
 /**
@@ -52,18 +63,18 @@ export function exceedsTextLimit(characters: number): boolean {
  * It states the actual count, because "too long" without a number leaves the student guessing how
  * much to cut, and splitting a document is work they can only do if they know the target.
  */
-export function tooManyPagesMessage(actual: number, unit: "page" | "slide" = "page"): string {
+export function tooManyPagesMessage(actual: number, unit: "page" | "slide" = "page", limit: number = DOCUMENT_LIMITS.MAX_PAGES): string {
   const plural = unit === "page" ? "pages" : "slides";
   return (
-    `This file has ${actual} ${plural}, and up to ${DOCUMENT_LIMITS.MAX_PAGES} can be taught at once. ` +
+    `This file has ${actual} ${plural}, and up to ${limit} can be taught at once. ` +
     `Every ${unit} is read in full — text and images together — so the whole document has to fit. ` +
-    `Split it into parts of ${DOCUMENT_LIMITS.MAX_PAGES} ${plural} or fewer and upload the part you want to learn.`
+    `Split it into parts of ${limit} ${plural} or fewer and upload the part you want to learn.`
   );
 }
 
 /** True when a document of this length must be refused. */
-export function exceedsPageLimit(pageCount: number): boolean {
-  return Number.isFinite(pageCount) && pageCount > DOCUMENT_LIMITS.MAX_PAGES;
+export function exceedsPageLimit(pageCount: number, limit: number = DOCUMENT_LIMITS.MAX_PAGES): boolean {
+  return Number.isFinite(pageCount) && pageCount > limit;
 }
 
 /** True when a document is too long even to open in the page picker. */
@@ -80,8 +91,8 @@ export function tooLongToPreviewMessage(actual: number): string {
 }
 
 /** Shown when more pages are chosen than one lesson carries, or none are chosen from a long file. */
-export function selectFewerPagesMessage(pageCount: number, selected: number): string {
+export function selectFewerPagesMessage(pageCount: number, selected: number, limit: number = DOCUMENT_LIMITS.MAX_PAGES): string {
   return selected > 0
-    ? `You chose ${selected} pages; up to ${DOCUMENT_LIMITS.MAX_PAGES} can be taught at once. Unselect some and try again.`
-    : `This file has ${pageCount} pages, and up to ${DOCUMENT_LIMITS.MAX_PAGES} can be taught at once. Press "Select page" on the pages you want to learn.`;
+    ? `You chose ${selected} pages; up to ${limit} can be taught at once. Unselect some and try again.`
+    : `This file has ${pageCount} pages, and up to ${limit} can be taught at once. Press "Select page" on the pages you want to learn.`;
 }

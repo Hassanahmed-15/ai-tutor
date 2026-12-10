@@ -3,7 +3,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { PDFDocument } from "pdf-lib";
 import { lessonCaller } from "@/lib/auth";
 import { parsePdfForm } from "@/lib/parsePdf";
-import { DOCUMENT_LIMITS } from "@/lib/documentLimits";
+import { DOCUMENT_LIMITS, limitsFor } from "@/lib/documentLimits";
+import { teacherProfile } from "@/lib/teach/store";
 import { getDocumentImages } from "@/lib/pageImageStore";
 import { isSuprnotesLessonInput } from "@/lib/suprnotes";
 import { POST as parsePptx } from "@/app/api/parse-pptx/route";
@@ -62,7 +63,10 @@ async function photosPdf(files: File[]): Promise<{ bytes: Uint8Array; renderDpi:
   return { bytes: await pdf.save(), renderDpi: Math.max(150, Math.min(400, Math.round(longest / 11))) };
 }
 
-async function parseForm(form: FormData): Promise<Parsed> {
+/** Pages and text one upload may carry: a teacher's limits (Teacher mode) or a student's. */
+type Limits = ReturnType<typeof limitsFor>;
+
+async function parseForm(form: FormData, limits: Limits): Promise<Parsed> {
   const files = form.getAll("file").filter((f): f is File => typeof f !== "string");
   if (!files.length) return { ok: false, response: NextResponse.json({ error: "No file uploaded." }, { status: 400 }) };
   const first = files[0];
@@ -72,24 +76,24 @@ async function parseForm(form: FormData): Promise<Parsed> {
   if (lower.endsWith(".pdf")) {
     const fd = new FormData();
     fd.append("file", first);
-    return fromResponse(await parsePdfForm(fd), "pdf", first.name);
+    return fromResponse(await parsePdfForm(fd, { limits }), "pdf", first.name);
   }
   if (lower.endsWith(".pptx")) {
     const fd = new FormData();
     fd.append("file", first);
-    const res = await parsePptx(new Request("http://planner.local/api/parse-pptx", { method: "POST", body: fd }) as unknown as NextRequest);
+    const res = await parsePptx(new Request("http://planner.local/api/parse-pptx", { method: "POST", body: fd, headers: { "x-teach-max-pages": String(limits.MAX_PAGES) } }) as unknown as NextRequest);
     return fromResponse(res, "pptx", first.name);
   }
   if (/\.(txt|md)$/i.test(lower) || first.type === "text/plain" || first.type === "text/markdown") {
     const body = (await first.text()).replace(/\r\n/g, "\n").trim();
     if (!body) return { ok: false, response: NextResponse.json({ error: "That file is empty." }, { status: 422 }) };
-    if (body.length > NOTES_MAX_CHARS) return { ok: false, response: NextResponse.json({ error: `That file has more text than one lesson can read (${NOTES_MAX_CHARS.toLocaleString("en-US")} characters at most).` }, { status: 413 }) };
+    if (body.length > Math.max(NOTES_MAX_CHARS, limits.MAX_PDF_TEXT_CHARS)) return { ok: false, response: NextResponse.json({ error: `That file has more text than one lesson can read (${Math.max(NOTES_MAX_CHARS, limits.MAX_PDF_TEXT_CHARS).toLocaleString("en-US")} characters at most).` }, { status: 413 }) };
     const title = body.split("\n").find((l) => l.trim())?.replace(/^#+\s*/, "").trim().slice(0, 120) ?? first.name;
     return { ok: true, kind: "notes", name: first.name, parse: { sourceDocument: null, documentId: null, ocrTranscript: "", fullDocumentText: body, title, pageCount: 1 } };
   }
   const images = files.filter((f) => /^image\/(jpeg|jpg|png)$/i.test(f.type) || /\.(jpe?g|png)$/i.test(f.name));
   if (images.length === files.length) {
-    if (images.length > DOCUMENT_LIMITS.MAX_PAGES) return { ok: false, response: NextResponse.json({ error: `At most ${DOCUMENT_LIMITS.MAX_PAGES} photos at a time.` }, { status: 413 }) };
+    if (images.length > limits.MAX_PAGES) return { ok: false, response: NextResponse.json({ error: `At most ${limits.MAX_PAGES} photos at a time.` }, { status: 413 }) };
     let pdf: { bytes: Uint8Array; renderDpi: number };
     try {
       pdf = await photosPdf(images);
@@ -99,12 +103,12 @@ async function parseForm(form: FormData): Promise<Parsed> {
     const fd = new FormData();
     const name = images.length === 1 ? images[0].name : `Photos (${images.length} pages)`;
     fd.append("file", new File([pdf.bytes as BlobPart], "photos.pdf", { type: "application/pdf" }));
-    return fromResponse(await parsePdfForm(fd, { renderDpi: pdf.renderDpi, photo: true }), "photos", name);
+    return fromResponse(await parsePdfForm(fd, { renderDpi: pdf.renderDpi, photo: true, limits }), "photos", name);
   }
   return { ok: false, response: NextResponse.json({ error: "Send a PDF, a PowerPoint (.pptx), a text file, or JPEG/PNG photos." }, { status: 415 }) };
 }
 
-function parseCapture(body: Record<string, unknown>): Parsed {
+function parseCapture(body: Record<string, unknown>, limits: Limits): Parsed {
   const documentId = typeof body.documentId === "string" ? body.documentId : "";
   const images = documentId ? getDocumentImages(documentId) : null;
   const given = body.parse && typeof body.parse === "object" ? (body.parse as Record<string, unknown>) : null;
@@ -114,7 +118,7 @@ function parseCapture(body: Record<string, unknown>): Parsed {
   if (!images && !hasParse) return { ok: false, response: NextResponse.json({ error: "Those photos are no longer here. Please take them again." }, { status: 404 }) };
   const parse = fullParseOf({ ...(given ?? {}), documentId: images ? documentId : null });
   if (!parse.pageCount) parse.pageCount = images?.pages.length ?? 0;
-  if (parse.pageCount > DOCUMENT_LIMITS.MAX_PAGES) return { ok: false, response: NextResponse.json({ error: `At most ${DOCUMENT_LIMITS.MAX_PAGES} pages at a time.` }, { status: 413 }) };
+  if (parse.pageCount > limits.MAX_PAGES) return { ok: false, response: NextResponse.json({ error: `At most ${limits.MAX_PAGES} pages at a time.` }, { status: 413 }) };
   const name = typeof body.name === "string" && body.name.trim() ? body.name.trim().slice(0, 120) : typeof given?.fileName === "string" ? given.fileName.slice(0, 120) : `Phone photos (${parse.pageCount} page${parse.pageCount === 1 ? "" : "s"})`;
   return { ok: true, parse, kind: "photos", name };
 }
@@ -122,6 +126,8 @@ function parseCapture(body: Record<string, unknown>): Parsed {
 export async function POST(req: Request) {
   if (process.env.CHAT_PLANNER !== "on") return NextResponse.json({ error: "Not found" }, { status: 404 });
   const caller = await lessonCaller();
+  // A teacher (Teacher mode set up) may bring up to 50 pages; everyone else keeps the student app's 20.
+  const limits = limitsFor(Boolean(caller && (await teacherProfile(caller.userId).catch(() => null))));
   if (!caller) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
 
   const type = req.headers.get("content-type") ?? "";
@@ -138,7 +144,7 @@ export async function POST(req: Request) {
     id = cleanId(form.get("id"));
     purpose = purposeOf(form.get("purpose"));
     try {
-      parsed = await parseForm(form);
+      parsed = await parseForm(form, limits);
     } catch (err) {
       // A parser's own words ("Invalid PDF structure") mean nothing to a student (QA 2026-11-29); the log keeps them.
       console.warn("[planner] attach failed:", err instanceof Error ? err.message.slice(0, 300) : String(err).slice(0, 300));
@@ -148,7 +154,7 @@ export async function POST(req: Request) {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     id = cleanId(body.id);
     purpose = purposeOf(body.purpose);
-    parsed = parseCapture(body);
+    parsed = parseCapture(body, limits);
   }
   if (!parsed.ok) return parsed.response;
 

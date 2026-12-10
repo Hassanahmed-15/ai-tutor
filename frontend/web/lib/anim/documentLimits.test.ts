@@ -35,3 +35,15 @@ test("a deck is described in slides, not pages", () => {
   assert.match(message, /30 slides/);
   assert.doesNotMatch(message, /pages/);
 });
+
+test("teachers bring up to 50 pages and 100,000 characters; everyone else keeps 20 and 30,000", async () => {
+  const { limitsFor, exceedsPageLimit, exceedsTextLimit, selectFewerPagesMessage } = await import("../documentLimits");
+  const teacher = limitsFor(true), student = limitsFor(false);
+  assert.equal(teacher.MAX_PAGES, 50);
+  assert.equal(student.MAX_PAGES, 20);
+  assert.equal(exceedsPageLimit(24, teacher.MAX_PAGES), false);
+  assert.equal(exceedsPageLimit(24), true, "the student default is unchanged");
+  assert.equal(exceedsTextLimit(60_000, teacher.MAX_PDF_TEXT_CHARS), false);
+  assert.equal(exceedsTextLimit(60_000), true);
+  assert.match(selectFewerPagesMessage(60, 0, 50), /up to 50 can be taught/);
+});
