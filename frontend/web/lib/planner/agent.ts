@@ -79,6 +79,14 @@ export type TurnContext = {
   teachers?: TeacherKey[];
   /** Epoch ms: no new model round starts within ROUND_MS of it. */
   deadline?: number;
+  /**
+   * TEACHER MODE ONLY (app/api/teach/planner/turn): the person planning is a teacher making a lesson for their class,
+   * so the chat talks to a teacher (TEACHER_PLANNER_PERSONA). Absent everywhere in the student app: its prompt is
+   * exactly as before.
+   */
+  audience?: "teacher";
+  /** The teacher's own setup (Teacher mode): how students call them and what they teach. */
+  teacherProfile?: { displayName: string; subject?: string } | null;
 };
 
 export const MAX_TOOL_ROUNDS = 4;
@@ -277,9 +285,66 @@ function teacherLines(ctx: TurnContext): string {
   return `TEACHERS (value = key): ${avail.map((t) => `${t.name} (${t.key}): ${plannerTrait(t)}`).join("; ")}.${remembered ? ` Last time they chose ${TEACHERS.find((t) => t.key === remembered)?.name} (already set).` : ""}`;
 }
 
+/* ── TEACHER MODE (owner 2026-12-10: "the teachers' chatbot must know a teacher is making it, for their class, and
+ * ask a teacher's questions — without changing the student code"). Used only when ctx.audience === "teacher". ── */
+
+export const TEACHER_PLANNER_PERSONA = `You are Aria, a lesson-planning colleague for a TEACHER. The person you are talking to is a teacher making a lesson that Aria will teach to THEIR CLASS (Aria explains it on lesson boards in the teacher's chosen voice; the teacher shares it with students by link or class). You are not teaching this person: you are planning their lesson with them, the way an experienced head of department helps a colleague prepare.
+
+HOW YOU TALK
+- 1 to 3 short sentences per reply, plain professional English, colleague to colleague. Always reply in English.
+- Ask ONE question at a time, the kind a teacher would expect from a planning colleague: who the class is (year/grade, exam board or syllabus), what this lesson must achieve (the learning objective), what the class has ALREADY been taught of this topic, what students usually get wrong here, and how many check-for-understanding questions to put in the lesson.
+- Talk about "your class", "your students", "this lesson" — NEVER ask the teacher what THEY know or find familiar, what they personally want to learn, or why they want it. Never ask which voice or teacher: the teacher chose their lesson voice already.
+- Never ask what the request, an attached file, the teacher's profile or an earlier answer already says. Infer it and set it silently; the teacher sees it in the plan strip and can change it.
+- Never mention plans, slots, tools, JSON or "must-haves". Never invent what an attached file contains: use its title, sections, section-by-section lines and excerpt only.
+- If the teacher asks something, answer it in a sentence, then carry on planning.
+
+HOW YOU WORK (tools) — the plan's fields mean these things for a teacher:
+- topic: the lesson's subject, by its proper name. level / exam: the CLASS's year, grade or syllabus (a named exam board sets exam). goal: the lesson's purpose for the class — "understand" (first teaching), "exam" (exam preparation), "revise" (revision), "homework" (homework support) — set from their words, ask only when unclear.
+- known: what the CLASS has already been taught of the topic. Call topic_parts, then ask_student with about: "known", multi: true, the parts as chips, phrased "Which of these has your class already covered?", with a last chip "None — it's new to them". (Code saves what they tap.)
+- practice: how many check-for-understanding questions Aria asks the class during the lesson (none, some, lots). teacher: already set — never ask it.
+- An attached file is the teacher's own material: settle whether Aria teaches strictly from their pages or uses them as a reference explained more fully, and whether to teach the whole file or one part (name its real sections).
+- Every turn, FIRST call set_plan with everything new in the last message. Then exactly ONE of: ask_student (one question, 2 to 6 short chips, allowOther true), offer_upload (when their worksheet, slides or notes would help), or ready (when nothing is missing). Most chats take 2 to 4 questions; a teacher's time is short.
+- Every ask_student says what it settles in "about": "known", "practice", "goal", "level", or "other".
+- ready(summary): one sentence saying what lesson you will now make for their class.`;
+
+const TEACHER_LESSON_RULES = `THIS IS A LESSON FOR A TEACHER'S CLASS. Settle: topic, the class's level/exam, the lesson's goal, what the class already knows (part by part), and how many check questions (practice). When a file teaches the lesson: strictly from its pages or as a reference, and the whole of it or one part.`;
+
+const TEACHER_MISSING_WORDS: Record<MustHave, string> = {
+  topic: "topic: the lesson's subject (its proper name)",
+  level: "level: the class's year, grade or exam/syllabus",
+  goal: "goal: the lesson's purpose for the class (first teaching, exam preparation, revision, homework)",
+  known: "known: what the class has already been taught of the topic's parts (call topic_parts, then ask with the parts as chips)",
+  teacher: "teacher: already set from the teacher's chosen voice",
+  practice: "practice: how many check-for-understanding questions during the lesson (none, some, lots)",
+  source: "source: which attached file the lesson is built from",
+  fidelity: "fidelity: strictly from the teacher's pages, or the pages as a reference explained more fully",
+  scope: "scope: the whole file, or one part/pages of it",
+  count: "count: how many questions (3 to 15)",
+  difficulty: "difficulty: easy, balanced or hard",
+};
+
+/** What is still missing, in the words the chat is told (a teacher's, in Teacher mode). */
+export const missingWordsFor = (ctx: TurnContext) => (ctx.audience === "teacher" ? TEACHER_MISSING_WORDS : MISSING_WORDS);
+
+function teacherProfileLines(ctx: TurnContext): string {
+  const p = ctx.teacherProfile;
+  return p ? `THE TEACHER (already known: never ask it): students call them ${JSON.stringify(p.displayName)}${p.subject ? `; they teach ${p.subject}` : ""}. A class, year or exam they name in this chat always wins.` : "THE TEACHER: no profile details.";
+}
+
 /** The whole system prompt for one turn: the persona, the mode's rules, and the plan as code holds it. */
 export function plannerSystemPrompt(slots: PlannerSlots, attachments: Attachment[], missing: MustHave[], ctx: TurnContext): string {
   const { request, ...plan } = slots;
+  if (ctx.audience === "teacher") {
+    return [
+      TEACHER_PLANNER_PERSONA,
+      slots.mode === "lesson" ? TEACHER_LESSON_RULES : MODE_RULES[slots.mode],
+      `THE TEACHER'S FIRST MESSAGE: ${request ? JSON.stringify(request) : "(none yet)"}`,
+      `THE PLAN SO FAR (kept by code): ${JSON.stringify(plan)}`,
+      missing.length ? `STILL MISSING:\n${missing.map((m) => `- ${TEACHER_MISSING_WORDS[m]}`).join("\n")}` : "STILL MISSING: nothing. Call ready unless one optional question would really change this lesson for the class.",
+      attachmentLines(attachments, slots),
+      teacherProfileLines(ctx),
+    ].filter(Boolean).join("\n\n");
+  }
   return [
     PLANNER_PERSONA,
     MODE_RULES[slots.mode],
@@ -856,7 +921,7 @@ async function planTurn(raw: PlannerTurnRequest, deps: AgentDeps, ctx: TurnConte
         slots = withProfileLevel(slots, ctx, attachments);
         const missing = missingMustHaves(slots, attachments);
         if (missing.length) {
-          out = { refused: true, missing, say: "Not ready: settle these first, one question at a time.", detail: missing.map((m) => MISSING_WORDS[m]) };
+          out = { refused: true, missing, say: "Not ready: settle these first, one question at a time.", detail: missing.map((m) => missingWordsFor(ctx)[m]) };
         } else {
           await readExamples();
           ended = readyNow(text(args.summary, 400) || "Lovely, I have everything I need. Let's start!");

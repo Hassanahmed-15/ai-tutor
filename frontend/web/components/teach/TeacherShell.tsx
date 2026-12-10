@@ -18,6 +18,7 @@ import { setTeachBuild } from "@/lib/teach/handoff";
 import { lessonVoiceKey, type TeacherProfile, type TeachLesson } from "@/lib/teach/types";
 import { VoiceCloneDialog } from "./VoiceCloneDialog";
 import { SlidesDialog } from "./SlidesDialog";
+import { teacherTurn } from "./teacherTurn";
 import { cx } from "./ui";
 
 export type LessonRow = TeachLesson & { students: number; averagePercent: number };
@@ -153,6 +154,7 @@ export function TeacherShell({ active, children }: { active: Section; children: 
               <ChatPlanner
                 key={plan.key}
                 mode="lesson"
+                turn={teacherTurn}
                 title="Plan a lesson for your class"
                 initialText={plan.text}
                 initialAttachment={plan.attachment}
