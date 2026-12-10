@@ -701,8 +701,11 @@ function applyBoardTemplate(t: BoardTemplate, spec: CanvasBoardSpec, marks: Mark
     pic.rect = full;
     for (let i = marks.length - 1; i >= 0; i--) {
       const m = marks[i];
-      if (m.type === "note" || m.type === "callout" || m.type === "partLink" || m.type === "heading") marks.splice(i, 1);
+      // The full board's written blocks (CANVAS_BLOCKS=on, on in production for typed lessons) give way too: written over
+      // the picture they hid it (2026-12-11).
+      if (m.type === "note" || m.type === "callout" || m.type === "partLink" || m.type === "heading" || m.type === "blocks") marks.splice(i, 1);
     }
+    delete targets.blocks;
     const img = coverBox(full);
     for (const m of marks) {
       if (m.type !== "part") continue;

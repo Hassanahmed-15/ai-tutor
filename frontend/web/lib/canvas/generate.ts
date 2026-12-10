@@ -1553,7 +1553,11 @@ export async function illustrate(openai: OpenAI, userId: string, lectureId: stri
     // When the planner said the board shows a THING, only words-and-symbols boards are refused: a
     // number in its text ("one parent, 2 offspring") is not a reason to give up the picture.
     const plannerThing = beat.visualType === "thing" && !/^(a chart|words, symbols|working or units|a map)/.test(unfit ?? "");
-    if (unfit && unfit !== "not a physical thing" && !plannerThing) throw new Error(`not a picture — ${unfit} (not sent to the image model)`);
+    // The lecture's opening picture is a scene asked for with no words, charts or labels (lib/canvas/introBoard.ts): the
+    // word list read the exam room's "table" as a chart and refused the IELTS introduction (2026-12-11). Its picture is
+    // still checked for text once drawn.
+    const opening = beat.boardTemplate?.kind === "opener";
+    if (unfit && unfit !== "not a physical thing" && !plannerThing && !opening) throw new Error(`not a picture — ${unfit} (not sent to the image model)`);
     // A diagram is shared across students unless it comes from a student's own document.
     const share = !beat.source;
     const own = `${lectureId}-${beat.id}`;
