@@ -75,11 +75,22 @@ export function Initials({ name, size = 32 }: { name: string; size?: number }) {
 export const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 
 /** A lesson's cover: a calm colour field by its title, with a big first letter (or the slide picture when it has one). */
-export function Cover({ title, image, className, children }: { title: string; image?: string | null; className?: string; children?: ReactNode }) {
+export function Cover({ title, image, deck, className, children }: { title: string; image?: string | null; /** The teacher's own slides: the first slide shown whole, as a small deck on the lesson's colour. */ deck?: boolean; className?: string; children?: ReactNode }) {
   const c = `var(--map-${(hash(title) % 8) + 1})`;
   return (
     <div className={cx("relative overflow-hidden", className)} style={{ background: `radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, ${c} 55%, transparent), transparent 60%), linear-gradient(135deg, color-mix(in srgb, ${c} 26%, var(--surface)), var(--surface-2))` }}>
-      {image ? (
+      {image && deck ? (
+        // The whole first slide, never cropped (a cropped corner of a slide read as random text; owner 2026-12-10),
+        // on two cards behind it like a deck.
+        <div className="absolute inset-x-6 bottom-4 top-11 flex justify-center">
+          <div className="relative h-full max-w-full">
+            <span className="absolute inset-0 translate-x-2 translate-y-1.5 rotate-[4deg] rounded-md bg-white/25 shadow-sm" aria-hidden="true" />
+            <span className="absolute inset-0 -translate-x-1.5 translate-y-1 -rotate-[3deg] rounded-md bg-white/40 shadow-sm" aria-hidden="true" />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={image} alt="" loading="lazy" className="relative block h-full w-auto max-w-full rounded-md bg-white object-contain shadow-[0_10px_24px_-10px_rgba(0,0,0,0.55)] ring-1 ring-black/10" />
+          </div>
+        </div>
+      ) : image ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={image} alt="" className="absolute inset-0 h-full w-full object-cover" />
       ) : (

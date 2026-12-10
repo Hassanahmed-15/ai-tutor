@@ -20,11 +20,11 @@ export function LessonCard({ lesson, onChanged }: { lesson: LessonRow; onChanged
   return (
     <article className="group flex min-w-0 flex-col overflow-hidden rounded-[20px] border border-[var(--border)] bg-[var(--surface)] transition hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:shadow-[var(--elev-1)]" data-teach-card={lesson.id}>
       <a href={href} className="block" aria-label={`Open ${lesson.title}`}>
-        <Cover title={lesson.title} image={coverImage(lesson)} className="aspect-[16/8]">
-          <div className="absolute left-3 top-3 flex gap-1.5">
+        <Cover title={lesson.title} image={coverImage(lesson)} deck={Boolean(lesson.slides)} className="aspect-[16/8]">
+          <div className="absolute left-3 top-3 flex gap-1.5 rounded-full bg-[var(--surface)] shadow-sm">
             {lesson.copiedFrom ? <Chip tone="accent"><BookCopy size={11} aria-hidden="true" /> From {lesson.copiedFrom.teacherName}</Chip> : lesson.slides ? <Chip tone="accent"><Presentation size={11} aria-hidden="true" /> Your slides</Chip> : null}
           </div>
-          <div className="absolute right-3 top-3">{lesson.shareId ? <Chip tone="ok">Shared</Chip> : <Chip>Draft</Chip>}</div>
+          <div className="absolute right-3 top-3 rounded-full bg-[var(--surface)] shadow-sm">{lesson.shareId ? <Chip tone="ok">Shared</Chip> : <Chip>Draft</Chip>}</div>
         </Cover>
       </a>
       <div className="flex flex-1 flex-col px-4 pb-3.5 pt-3">
