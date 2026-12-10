@@ -16,8 +16,10 @@ for (const theme of ["dark", "light"]) {
   await p.addInitScript(`try{localStorage.setItem("aria.theme","${theme}")}catch(e){}`);
   await p.goto("http://localhost:3000/teach/lessons", { timeout: 180_000 });
   await p.locator("[data-lessons-grid]").waitFor({ timeout: 120_000 });
+  if (process.env.QUERY) await p.locator("[data-lessons-search]").fill(process.env.QUERY);
+  if (process.env.TAB) await p.getByRole("tab", { name: process.env.TAB }).click();
   await p.waitForTimeout(3500);
-  await p.screenshot({ path: join(OUT, `lessons-covers-${theme}.png`) });
+  await p.screenshot({ path: join(OUT, `lessons-covers-${theme}.png`), fullPage: false });
   await ctx.close();
 }
 await b.close();

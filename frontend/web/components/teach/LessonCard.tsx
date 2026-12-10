@@ -13,6 +13,14 @@ import { Bar, Chip, Cover, Modal, ShareRow, shortDate } from "./ui";
 export const lessonUrl = (shareId: string) => `${typeof window !== "undefined" ? window.location.origin : ""}/l/${shareId}`;
 export const coverImage = (l: Pick<LessonRow, "id" | "slides">) => (l.slides ? `/api/canvas-lecture/image/slide-${l.id}-1` : null);
 
+/** Three of a deck's slides for its cover: the first, one from the middle, one near the end (where diagrams usually are). */
+export function coverFan(l: Pick<LessonRow, "id" | "slides">): string[] {
+  const n = l.slides?.count ?? 0;
+  if (!n) return [];
+  const picks = [...new Set([1, Math.max(1, Math.round(n * 0.45)), Math.max(1, Math.round(n * 0.8))])].filter((k) => k <= n);
+  return picks.map((k) => `/api/canvas-lecture/image/slide-${l.id}-${k}`);
+}
+
 export function LessonCard({ lesson, onChanged }: { lesson: LessonRow; onChanged?: () => void }) {
   const [sharing, setSharing] = useState(false);
   const [assigning, setAssigning] = useState(false);
@@ -20,7 +28,7 @@ export function LessonCard({ lesson, onChanged }: { lesson: LessonRow; onChanged
   return (
     <article className="group flex min-w-0 flex-col overflow-hidden rounded-[20px] border border-[var(--border)] bg-[var(--surface)] transition hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:shadow-[var(--elev-1)]" data-teach-card={lesson.id}>
       <a href={href} className="block" aria-label={`Open ${lesson.title}`}>
-        <Cover title={lesson.title} image={coverImage(lesson)} deck={Boolean(lesson.slides)} className="aspect-[16/8]">
+        <Cover title={lesson.title} fan={lesson.slides && !lesson.copiedFrom ? coverFan(lesson) : undefined} board={!lesson.slides} count={lesson.slides?.count} className="aspect-[16/8]">
           <div className="absolute left-3 top-3 flex gap-1.5 rounded-full bg-[var(--surface)] shadow-sm">
             {lesson.copiedFrom ? <Chip tone="accent"><BookCopy size={11} aria-hidden="true" /> From {lesson.copiedFrom.teacherName}</Chip> : lesson.slides ? <Chip tone="accent"><Presentation size={11} aria-hidden="true" /> Your slides</Chip> : null}
           </div>

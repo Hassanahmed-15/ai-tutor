@@ -74,23 +74,58 @@ export function Initials({ name, size = 32 }: { name: string; size?: number }) {
 
 export const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 
-/** A lesson's cover: a calm colour field by its title, with a big first letter (or the slide picture when it has one). */
-export function Cover({ title, image, deck, className, children }: { title: string; image?: string | null; /** The teacher's own slides: the first slide shown whole, as a small deck on the lesson's colour. */ deck?: boolean; className?: string; children?: ReactNode }) {
+/**
+ * A LESSON'S COVER (owner 2026-12-10: "the covers are no fun — make them better"). Three kinds:
+ *  - the teacher's own slides: three of its slides fanned like cards in a hand (the first, one from the middle, one from
+ *    near the end — where the diagrams usually are), spreading on hover, with the slide count;
+ *  - a lesson Aria made: a small chalkboard with its title written in chalk;
+ *  - anything else: the lesson's colour with its first letter.
+ */
+export function Cover({ title, image, fan, board, count, className, children }: { title: string; image?: string | null; /** Slide pictures to fan (1–3). */ fan?: string[]; /** Aria's own lesson: a chalkboard. */ board?: boolean; /** Slides or boards in it. */ count?: number; className?: string; children?: ReactNode }) {
   const c = `var(--map-${(hash(title) % 8) + 1})`;
-  return (
-    <div className={cx("relative overflow-hidden", className)} style={{ background: `radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, ${c} 55%, transparent), transparent 60%), linear-gradient(135deg, color-mix(in srgb, ${c} 26%, var(--surface)), var(--surface-2))` }}>
-      {image && deck ? (
-        // The whole first slide, never cropped (a cropped corner of a slide read as random text; owner 2026-12-10),
-        // on two cards behind it like a deck.
-        <div className="absolute inset-x-6 bottom-4 top-11 flex justify-center">
-          <div className="relative h-full max-w-full">
-            <span className="absolute inset-0 translate-x-2 translate-y-1.5 rotate-[4deg] rounded-md bg-white/25 shadow-sm" aria-hidden="true" />
-            <span className="absolute inset-0 -translate-x-1.5 translate-y-1 -rotate-[3deg] rounded-md bg-white/40 shadow-sm" aria-hidden="true" />
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={image} alt="" loading="lazy" className="relative block h-full w-auto max-w-full rounded-md bg-white object-contain shadow-[0_10px_24px_-10px_rgba(0,0,0,0.55)] ring-1 ring-black/10" />
-          </div>
+  const field = { background: `radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, ${c} 55%, transparent), transparent 60%), linear-gradient(135deg, color-mix(in srgb, ${c} 26%, var(--surface)), var(--surface-2))` };
+  if (fan?.length) {
+    const cards = fan.slice(0, 3);
+    // Where each card sits in the fan (the middle one on top), and where it goes when the card is hovered.
+    const place = cards.length === 1 ? ["z-20 rotate-0"] : cards.length === 2
+      ? ["z-10 -translate-x-[22%] -rotate-[7deg] group-hover:-translate-x-[30%] group-hover:-rotate-[10deg]", "z-20 translate-x-[22%] rotate-[5deg] group-hover:translate-x-[30%] group-hover:rotate-[8deg]"]
+      : ["z-10 -translate-x-[40%] translate-y-[10%] -rotate-[10deg] group-hover:-translate-x-[52%] group-hover:-rotate-[14deg]", "z-30 -translate-y-[2%] group-hover:-translate-y-[7%]", "z-20 translate-x-[40%] translate-y-[10%] rotate-[10deg] group-hover:translate-x-[52%] group-hover:rotate-[14deg]"];
+    const order = cards.length === 3 ? [cards[1], cards[0], cards[2]] : cards;
+    return (
+      <div className={cx("relative overflow-hidden", className)} style={field}>
+        <div className="absolute inset-0 opacity-[0.18]" style={{ backgroundImage: "radial-gradient(currentColor 1px, transparent 1px)", backgroundSize: "14px 14px", color: c }} aria-hidden="true" />
+        <div className="absolute inset-x-0 bottom-0 top-[22%] flex justify-center">
+          {order.map((src, i) => (
+            <div key={`${src}-${i}`} className={cx("absolute top-0 aspect-[16/10] w-[50%] origin-bottom overflow-hidden rounded-lg bg-white shadow-[0_14px_30px_-12px_rgba(0,0,0,0.6)] ring-1 ring-black/10 transition-transform duration-500 ease-out", place[cards.length === 3 ? [1, 0, 2][i] : i])}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={src} alt="" loading="lazy" className="h-full w-full object-cover object-top" onError={(e) => { (e.currentTarget.parentElement as HTMLElement).style.display = "none"; }} />
+            </div>
+          ))}
         </div>
-      ) : image ? (
+        {count ? <span className="absolute bottom-2.5 right-3 z-40 rounded-full bg-black/55 px-2 py-0.5 text-[0.7rem] font-semibold text-white backdrop-blur-sm">{count} slides</span> : null}
+        {children}
+      </div>
+    );
+  }
+  if (board) {
+    return (
+      <div className={cx("relative overflow-hidden", className)} style={field}>
+        {/* The board's own handwriting, declared here (React puts it in the page once, whichever card renders first). */}
+        <style href="teach-cover-chalk" precedence="default">{`@font-face{font-family:"Teach Chalk";src:url("/fonts/PatrickHand-Regular.ttf") format("truetype");font-display:swap}@keyframes teach-cover-chalk{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}`}</style>
+        {/* A small chalkboard in a wooden frame, the title written on it. */}
+        <div className="absolute inset-x-[9%] bottom-[12%] top-[24%] rounded-[10px] border-[5px] border-[#8a6a45] bg-[#1f2a26] shadow-[0_14px_30px_-12px_rgba(0,0,0,0.65),inset_0_0_30px_rgba(0,0,0,0.5)] transition-transform duration-500 group-hover:-rotate-1 group-hover:scale-[1.03]">
+          <div className="absolute inset-0 rounded-[5px] opacity-40" style={{ background: "radial-gradient(80% 60% at 30% 30%, rgba(255,255,255,0.08), transparent 70%)" }} aria-hidden="true" />
+          <p className="absolute inset-x-4 top-1/2 line-clamp-2 -translate-y-1/2 text-center text-[1.35rem] leading-[1.15] text-[#f3f1e6] [text-shadow:0_0_1px_rgba(255,255,255,0.6)]" style={{ fontFamily: '"Teach Chalk", "Patrick Hand", cursive', animation: "teach-cover-chalk 1.2s ease-out both" }}>{title}</p>
+          <span className="absolute -bottom-[5px] right-5 h-[5px] w-10 rounded-sm bg-[#e9e4d4]" aria-hidden="true" />
+        </div>
+        {count ? <span className="absolute bottom-2.5 right-3 z-10 rounded-full bg-black/55 px-2 py-0.5 text-[0.7rem] font-semibold text-white backdrop-blur-sm">{count} boards</span> : null}
+        {children}
+      </div>
+    );
+  }
+  return (
+    <div className={cx("relative overflow-hidden", className)} style={field}>
+      {image ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={image} alt="" className="absolute inset-0 h-full w-full object-cover" />
       ) : (
