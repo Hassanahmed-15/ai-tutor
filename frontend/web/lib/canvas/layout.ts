@@ -38,7 +38,7 @@ export type Mark =
   | { type: "note"; id: string; lines: string[]; x: number; y: number; size: number; s: number; bullet: Pt; /** Rolled off the column when a later note takes its slot (sentence number). */ until?: number; /** A written course board's line number, drawn in place of the bullet. */ num?: number; /** An equation, typeset by KaTeX within `w`. */ tex?: string; w?: number }
   | { type: "node"; id: string; cx: number; cy: number; r: number; icon?: CanvasIcon; label: string; sub?: string; color: string; s: number; glow?: string; labelY: number; labelSize: number; becomes?: Becomes }
   | { type: "arrow"; id: string; p0: Pt; c: Pt; p1: Pt; label?: string; labelAt: Pt; s: number; flow: boolean; rate?: string; color: string }
-  | { type: "picture"; id: string; rect: Rect; src?: string; paper?: string; s: number; subject: string; /** White on black, straight on the board (IllustrationStage.onBoard). */ onBoard?: boolean; /** A teacher's own slide, shown whole (IllustrationStage.slide). */ slide?: boolean; /** Its parts, wiped in on their sentences (on the board). */ reveal?: Array<{ rect: Rect; s: number }>; /** The slide's last sentence: after it, the whole slide shows. */ lastS?: number }
+  | { type: "picture"; id: string; rect: Rect; src?: string; paper?: string; s: number; subject: string; /** White on black, straight on the board (IllustrationStage.onBoard). */ onBoard?: boolean; /** A teacher's own slide, shown whole (IllustrationStage.slide). */ slide?: boolean; /** Its parts, wiped in on their sentences (on the board), with a named part's exact printed lines. */ reveal?: Array<{ rect: Rect; s: number; lines?: Rect[] }>; /** The slide's last sentence: after it, the whole slide shows. */ lastS?: number }
   /** A course board's line from a note to the part of the picture it names, shown while that note's sentence is said. */
   | { type: "partLink"; id: string; from: Pt; to: Pt; s: number; until?: number }
   | { type: "part"; id: string; cx: number; cy: number; name: string; s: number; /** Its printed label on the picture (PicturePart.labelBox). */ label?: Rect }
@@ -1797,7 +1797,7 @@ function layoutIllustration(stage: IllustrationStage, box: Rect, marks: Mark[], 
   const h = w / aspect;
   const rect = { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2 - (stage.slide ? 0 : 4), w, h };
   const reveal = stage.slide?.reveal?.length
-    ? stage.slide.reveal.map((r) => ({ rect: { x: rect.x + r.x * rect.w, y: rect.y + r.y * rect.h, w: r.w * rect.w, h: r.h * rect.h }, s: r.s }))
+    ? stage.slide.reveal.map((r) => ({ rect: { x: rect.x + r.x * rect.w, y: rect.y + r.y * rect.h, w: r.w * rect.w, h: r.h * rect.h }, s: r.s, ...(r.lines?.length ? { lines: r.lines.map((l) => ({ x: rect.x + l.x * rect.w, y: rect.y + l.y * rect.h, w: l.w * rect.w, h: l.h * rect.h })) } : {}) }))
     : undefined;
   marks.push({ type: "picture", id: "picture", rect, src: stage.src, paper: stage.paper, s: 0, subject: stage.subject, ...(stage.onBoard ? { onBoard: true } : {}), ...(stage.slide ? { slide: true } : {}), ...(reveal ? { reveal, lastS: Math.max(...reveal.map((r) => r.s)) } : {}) });
   add("picture", rect, 0);

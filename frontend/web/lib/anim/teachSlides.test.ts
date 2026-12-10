@@ -71,3 +71,33 @@ test("a model's note to itself is never said, and a dropped sentence takes its r
   assert.deepEqual(n.sentences, ["Next, linear probing.", "Search follows the same path."]);
   assert.deepEqual(n.regions.map((r) => [r.s, r.name]), [[0, "title"], [1, "search"]]);
 });
+
+test("exact marking: a part is its printed lines when they fill it; a picture box stays", async () => {
+  const { exactRegion } = await import("../teach/slidesRules");
+  const ex = exactRegion({ x: 0.08, y: 0.28, w: 0.75, h: 0.14 }, lines);
+  assert.equal(ex.lines.length, 2);
+  assert.deepEqual([ex.box.x, ex.box.y, ex.box.w, Number(ex.box.h.toFixed(6))], [0.1, 0.3, 0.7, 0.1]);
+  const pic = exactRegion({ x: 0, y: 0.2, w: 1, h: 0.8 }, lines);
+  assert.equal(pic.lines.length, 0, "a big picture box with a caption in it stays the picture");
+});
+
+test("the slides chat: plans made safe; taken-out slides follow inserts and moves; a template slide; the crop", async () => {
+  const r = await import("../teach/slidesRules");
+  const plan = r.cleanChatPlan({ reply: "On it.", ops: [
+    { op: "explain", slides: [2, 9], instruction: "skip the chart" },
+    { op: "add", after: 2, title: "Pricing", points: ["Rs 100,000 once"] },
+    { op: "add", after: 7, title: "Out of range" },
+    { op: "move", slide: 3, to: 3 },
+    { op: "remove", slide: 1 },
+    { op: "nonsense" },
+  ] }, 4);
+  assert.ok(plan);
+  assert.deepEqual(plan.ops, [{ op: "explain", slides: [2], instruction: "skip the chart" }, { op: "add", after: 2, title: "Pricing", points: ["Rs 100,000 once"] }, { op: "remove", slides: [1] }]);
+  assert.deepEqual(r.hiddenAfterInsert([0, 3], 2), [0, 4]);
+  assert.deepEqual(r.hiddenAfterMove([1], 1, 3), [3]);
+  assert.deepEqual(r.moved(["a", "b", "c", "d"], 0, 2), ["b", "c", "a", "d"]);
+  const pages = [{ lines: [] }, { lines: lines }, { lines: [] }];
+  assert.equal(r.templateSlide(pages, 3), 1, "the nearest slide with body text");
+  assert.equal(r.templateSlide([{ lines }, { lines: [] }, { lines }], 1), 2, "not the title slide, though it is nearest");
+  assert.deepEqual(r.cropToAspect(1536, 1024, 16 / 9), { x: 0, y: 80, w: 1536, h: 864 });
+});

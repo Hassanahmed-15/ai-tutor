@@ -235,8 +235,11 @@ function DotAtBoard({
     };
     const inkOn = (b: Element): Rect[] => {
       const out: Rect[] = [];
-      const nodes = b.querySelectorAll("text, foreignObject, img, image");
+      // A teacher's slide is one picture over the whole board: its words are its parts (SlideReveal marks each with
+      // data-slide-ink), not the picture — counted whole, every spot "covered words" and she stayed in her corner.
+      const nodes = b.querySelectorAll("text, foreignObject, img, image, [data-slide-ink]");
       for (let i = 0; i < nodes.length && i < 400; i++) {
+        if (nodes[i].tagName.toLowerCase() === "image" && nodes[i].closest("[data-slide-reveal]")) continue;
         const r = nodes[i].getBoundingClientRect();
         if (r.width > 2 && r.height > 2) out.push({ x: r.left, y: r.top, w: r.width, h: r.height });
       }
@@ -301,7 +304,9 @@ function DotAtBoard({
       // was covered by a spot beside the figure, so every frame she stepped aside to the same spot
       // and pulsed big-small-big (owner, 2026-10-21).
       const around = figure ? union(figure, target) : target;
-      return parkingSpot(around, AWAY, bounds, [...inkOn(root).filter(mine), ...figures.filter((r) => r !== figure)], near, cardsOn(root, bounds).filter(mine));
+      const got = parkingSpot(around, AWAY, bounds, [...inkOn(root).filter(mine), ...figures.filter((r) => r !== figure)], near, cardsOn(root, bounds).filter(mine));
+      if (process.env.NODE_ENV !== "production") (window as unknown as { __tutorSpot?: unknown }).__tutorSpot = { target, bounds, size: AWAY, got };
+      return got;
     };
     /*
      * WHERE THE TUTOR LOOKS AND GOES (owner, 2026-12-06: "most of the time it doesn't move … the user's attention
@@ -458,6 +463,30 @@ function DotAtBoard({
           }
         }
         key = "";
+      }
+      /*
+       * OFF THE BOARD. Parked, she keeps her spot beside what she named as the camera moves — so when the camera goes
+       * to the next slide she went with the old one, off the screen, and the "too soon to hop, point from here" rule
+       * kept her there: 14 s with no tutor on slide 2 (owner 2026-12-10: "on the next slides she comes very late").
+       * Out of sight, she walks straight back in beside what is being taught now — or to her corner until it has a spot.
+       */
+      if (phase === "parked" || phase === "fly") {
+        const b = board.current ? rectOf(board.current) : null;
+        const q = phase === "fly" ? to : pos;
+        if (b && q && (q.x < b.x || q.x > b.x + b.w || q.y < b.y || q.y > b.y + b.h)) {
+          const back = t && allowed && target ? spotFor(target, home, t.el) : null;
+          if (back) {
+            lastMove = now;
+            pending = false;
+            flyTo(back, now, target!);
+          } else {
+            from = pos ?? home;
+            started = now;
+            travelS = isTutor ? walkSeconds(from, home) : RETURN_S;
+            phase = "return";
+            pending = Boolean(t);
+          }
+        }
       }
       // A question came up, or flying was switched off: straight home.
       if ((modeRef.current !== "board" || !fliesRef.current) && (phase === "fly" || phase === "parked")) {

@@ -25,7 +25,8 @@ export type SlidesDoc = {
   fidelity: "strict" | "reference";
   voice?: string;
   status: "making" | "ready" | "failed";
-  pages: Array<{ n: number; aspect: number; image: string; text: string; lines: SlideLine[] }>;
+  /** `n` names the page for good (its picture, its board's id); its place is its index. `made`: drawn in the studio chat. */
+  pages: Array<{ n: number; aspect: number; image: string; text: string; lines: SlideLine[]; made?: "added" | "changed" }>;
   /** One per page, in order; null while that slide's words are being written. */
   beats: Array<Beat | null>;
   narrations: Array<SlideNarration | null>;
@@ -59,7 +60,7 @@ Reply with JSON only: {"title": "the slide's own title or a short name for it", 
   - Mention a picture only when it shows something worth teaching, and say what it shows; never "the visual reinforces…".
   - Unless this is the last slide, end on a point that leads into the next one; the last slide closes the lecture by drawing its main points together.
 - ${fidelity === "strict" ? "Say ONLY what is on the slides: no examples, facts, numbers or stories that are not on them. Your explaining and linking words are yours (what a point means, why it matters, how it connects); every fact is the slide's." : "Teach from the slide first; you may add ONE short everyday example or a plainer explanation where it really helps, never a fact that contradicts the slide."}
-- "regions": for EVERY sentence about a part of the slide, that part, in the slide's reading order — by its printed line numbers ("lines"), or for a picture, chart or diagram by its box ("box": [x, y, w, h] as fractions). "s" is the 0-based sentence it goes with. The slide is revealed part by part as you speak, so together the regions should cover the whole slide (its title, every point, every picture). A linking sentence may have no region. Never point at a part the sentence is not about.
+- "regions": for EVERY sentence about a part of the slide, that part, in the slide's reading order. Name the EXACT printed lines the sentence talks about ("lines": the line numbers, only those lines — not the whole block when the sentence is about one bullet); the student sees exactly those lines highlighted as you say it. Only a picture, chart or diagram (no printed lines) is given by its box ("box": [x, y, w, h] as fractions). "s" is the 0-based sentence it goes with. The slide is revealed part by part as you speak, so together the regions should cover the whole slide (its title, every point, every picture). A linking sentence may have no region. Never point at a part the sentence is not about.
 - A slide with nothing to teach (a title slide, "Questions?", a blank page): one to three sentences that open or close the lecture, and no regions.
 - No markdown.`;
 
@@ -72,7 +73,7 @@ const LINKS = [
 ];
 
 /** One slide's words (and, for a change the teacher asked for, the slide's words written again). */
-export async function narrateSlide(page: SlidesDoc["pages"][number], ctx: { title: string; n: number; total: number; prevTitle?: string; /** The printed text of the slides either side (the lecture's flow in and out of this one). */ prevText?: string; nextText?: string; fidelity: SlidesDoc["fidelity"]; imageDataUrl: string; instruction?: string; current?: SlideNarration | null }): Promise<{ narration: SlideNarration; costUsd: number }> {
+export async function narrateSlide(page: SlidesDoc["pages"][number], ctx: { title: string; n: number; total: number; prevTitle?: string; /** The printed text of the slides either side (the lecture's flow in and out of this one). */ prevText?: string; nextText?: string; /** A slide the teacher had made in the studio chat: what they want taught on it. */ teacherMade?: string; fidelity: SlidesDoc["fidelity"]; imageDataUrl: string; instruction?: string; current?: SlideNarration | null }): Promise<{ narration: SlideNarration; costUsd: number }> {
   const model = plannerModel();
   const text = [
     `Lecture: "${ctx.title}". This is slide ${ctx.n} of ${ctx.total}${ctx.n === 1 ? " (the lecture opens here)" : ctx.n === ctx.total ? " (the last slide: close the lecture)" : ""}.`,
@@ -82,7 +83,8 @@ export async function narrateSlide(page: SlidesDoc["pages"][number], ctx: { titl
     ...(ctx.n > 1 && ctx.n < ctx.total ? [`Open this slide with ${LINKS[(ctx.n - 2) % LINKS.length]}.`] : []),
     ...(ctx.n < ctx.total ? [`The next slide says: ${(ctx.nextText ?? "").replace(/\s+/g, " ").slice(0, 300) || "(a picture)"}`] : []),
     `Printed lines:\n${linesForModel(page.lines) || "(no printed text: read the image)"}`,
-    ...(ctx.instruction ? [`Your current words for this slide: ${JSON.stringify(ctx.current ?? null)}`, `The teacher asked you to change them: "${ctx.instruction}". Change only what they asked; keep the rest.`] : []),
+    ...(ctx.teacherMade ? [`The teacher added this slide to the lecture and wants it to teach:\n${ctx.teacherMade}\nWhat the teacher says here counts as the teacher's own material.`] : []),
+    ...(ctx.instruction ? [`Your current words for this slide: ${JSON.stringify(ctx.current ?? null)}`, `The teacher asked you to change them: "${ctx.instruction}". Change only what they asked; keep the rest. The teacher's request comes first: what they ask you to add or leave out is allowed even when the lesson is strictly from the slides.`] : []),
   ].join("\n\n");
   const res = await plannerClient().chat.completions.create({
     model,
@@ -104,7 +106,7 @@ export async function narrateSlide(page: SlidesDoc["pages"][number], ctx: { titl
 /** The slide's board, its narration made in the lesson's voice before it is shown. */
 export async function slideBoard(doc: SlidesDoc, i: number, narration: SlideNarration): Promise<Beat> {
   const page = doc.pages[i];
-  const beat = slideBeat({ lessonId: doc.id, n: page.n, total: doc.pages.length, imageUrl: `/api/canvas-lecture/image/${page.image}`, narration, pageText: page.text, aspect: page.aspect, lines: page.lines });
+  const beat = slideBeat({ lessonId: doc.id, n: page.n, position: i + 1, total: doc.pages.length, imageUrl: `/api/canvas-lecture/image/${page.image}`, narration, pageText: page.text, aspect: page.aspect, lines: page.lines });
   await withVoice(doc.voice ?? null, () => prepareNarration(boardSpokenSentences(beat), { concurrency: 3, deadlineMs: 60_000, board: boardVoiceOf(beat) })).catch(() => []);
   return beat;
 }

@@ -12,7 +12,7 @@ import { layoutPanel } from "@/lib/canvas/layout";
 import { PANEL_H, PANEL_W, type CanvasBoardSpec } from "@/lib/canvas/types";
 import type { Beat } from "@/lib/lessonContent";
 
-export type BuildCard = { index: number; title: string; state: "ready" | "making" | "waiting" | "failed"; beat?: Beat; image?: string };
+export type BuildCard = { index: number; title: string; state: "ready" | "making" | "waiting" | "failed"; beat?: Beat; image?: string; /** A slide drawn or changed in the studio chat. */ made?: "added" | "changed" | null };
 
 function specOf(beat: Beat | undefined): CanvasBoardSpec | null {
   const op = (beat?.draw?.ops ?? []).find((o) => (o as { kind?: string }).kind === "canvasBoard") as { spec?: CanvasBoardSpec } | undefined;
@@ -73,6 +73,7 @@ export function BuildView({ title, cards, total, complete, onOpen, onPreview, on
                   ) : (
                     <div className={`h-full w-full ${c.state === "making" ? "animate-pulse bg-[linear-gradient(110deg,transparent_30%,rgba(139,92,246,0.18)_50%,transparent_70%)]" : ""}`} />
                   )}
+                  {c.made && <span className="absolute right-2 top-2 rounded-full bg-[var(--accent)] px-2 py-0.5 text-[0.66rem] font-bold text-[var(--accent-on)]" data-build-made={c.made}>{c.made === "added" ? "New" : "Changed"}</span>}
                   <span className={`absolute left-2 top-2 grid size-6 place-items-center rounded-full text-[0.72rem] font-bold tabular-nums ${c.state === "ready" ? "bg-[var(--accent)] text-[var(--accent-on)]" : "bg-black/60 text-white"}`}>{c.index + 1}</span>
                   {c.state === "making" && <span className="absolute inset-x-0 bottom-0 flex items-center gap-1.5 bg-black/60 px-2.5 py-1.5 text-[0.75rem] text-white"><Loader2 size={12} className="animate-spin" aria-hidden="true" /> {c.image ? "Explaining…" : "Drawing…"}</span>}
                   {c.state === "ready" && <span className="absolute inset-0 grid place-items-center bg-black/0 opacity-0 transition group-hover:bg-black/35 group-hover:opacity-100"><Play size={26} className="text-white" aria-hidden="true" /></span>}

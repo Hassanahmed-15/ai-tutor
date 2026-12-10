@@ -27,7 +27,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     error: doc.status === "failed" ? "Some slides could not be explained." : null, status: doc.status, costUsd: doc.costUsd,
     // Every slide from the start (its picture is there at once), with whether Aria has explained it yet: the studio
     // shows the slides filling in as they are made.
-    slides: doc.pages.map((pg, i) => ({ n: pg.n, image: `/api/canvas-lecture/image/${pg.image}`, aspect: pg.aspect, title: doc.narrations[i]?.title ?? pg.lines[0]?.t?.slice(0, 80) ?? `Slide ${pg.n}`, ready: Boolean(doc.beats[i]) })),
+    slides: doc.pages.map((pg, i) => ({ n: pg.n, image: `/api/canvas-lecture/image/${pg.image}`, aspect: pg.aspect, title: doc.narrations[i]?.title ?? pg.lines[0]?.t?.slice(0, 80) ?? `Slide ${i + 1}`, ready: Boolean(doc.beats[i]), made: pg.made ?? null })),
   });
 }
 

@@ -43,7 +43,7 @@ export type TeachLesson = {
   /** Boards (by sequence) the teacher took out: left out of the published lesson. */
   hidden: number[];
   /** Each change asked for: "running" while the board is drawn again, then "done" or "failed" (with why). */
-  edits: Array<{ at: string; sequence: number; instruction: string; ok: boolean; status?: "running" | "done" | "failed"; error?: string }>;
+  edits: Array<{ at: string; sequence: number; instruction: string; ok: boolean; status?: "running" | "done" | "failed"; error?: string; /** Narrated slides: Aria's answer in the studio chat, and the slide to show after. */ reply?: string; focus?: number }>;
   shareId?: string;
   publishedAt?: string;
   /** Edited after it was last published: the link still has the old version until "Update the link". */

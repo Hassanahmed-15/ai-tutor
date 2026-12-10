@@ -25,7 +25,7 @@ for (const at of (process.argv[3] ? [2, 40] : [2, 6, 11, 17, 24, 32])) {
   const info = await p.evaluate(() => [...document.querySelectorAll("[data-slide-reveal]")].map((g) => {
     const mask = g.querySelector("mask");
     const imgs = [...g.querySelectorAll("image")].map((i) => i.getAttribute("opacity") ?? (i.getAttribute("mask") ? "masked" : "1"));
-    return `${g.getAttribute("data-slide-reveal")}:${mask ? mask.querySelectorAll("rect").length - 1 : 0}rects:${imgs.join("/")}`;
+    return `hl=${g.querySelectorAll("[data-slide-highlight] rect").length} ${g.getAttribute("data-slide-reveal")}:${mask ? mask.querySelectorAll("rect").length - 1 : 0}rects:${imgs.join("/")}`;
   }));
   const all = await p.evaluate(() => [...document.querySelectorAll("image, img")].filter((e) => /slide-/.test(e.getAttribute("href") ?? e.getAttribute("src") ?? "")).map((e) => `${e.tagName}${e.closest("[data-slide-reveal]") ? "@reveal" : "@OTHER:" + (e.parentElement?.getAttribute("class") ?? "") + "/" + (e.closest("[class]")?.getAttribute("class") ?? "").slice(0, 40)} op=${getComputedStyle(e).opacity}`));
   if (at === 2) console.log("  slide images:", all.join(" ; "));

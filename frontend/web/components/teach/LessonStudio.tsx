@@ -8,7 +8,7 @@
  */
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowLeft, ArrowUp, BarChart3, BookCopy, CalendarPlus, Check, Copy, Eye, EyeOff, Link2, Loader2, Play, RotateCcw, Users } from "lucide-react";
+import { ArrowLeft, ArrowUp, BarChart3, BookCopy, CalendarPlus, Check, Copy, Eye, EyeOff, Link2, Loader2, Play, RotateCcw, Sparkles, Users } from "lucide-react";
 import { LessonPlayer } from "@/components/LessonPlayer";
 import type { Beat } from "@/lib/lessonContent";
 import type { Share, ShareViewRow, TeachLesson } from "@/lib/teach/types";
@@ -25,7 +25,7 @@ type Snapshot = {
   /** A lecture: every planned board and how far it is (lib/progressiveLectureTypes.ts beatStatus). */
   beatStatus?: Array<{ sequence: number; title: string; state: string }>;
   /** Narrated slides: every slide's own picture from the start, and whether it is explained yet. */
-  slides?: Array<{ n: number; image: string; title: string; ready: boolean }>;
+  slides?: Array<{ n: number; image: string; title: string; ready: boolean; made?: "added" | "changed" | null }>;
 };
 type Data = { lesson: TeachLesson; share: Share | null; views: ShareViewRow[]; /** A copy of a colleague's lesson: its frozen boards. */ beats?: Beat[] };
 type Tab = "boards" | "exercise" | "students" | "insights";
@@ -173,7 +173,7 @@ export function LessonStudio({ id }: { id: string }) {
   const cards: BuildCard[] = (() => {
     if (snap?.slides) {
       const firstWaiting = snap.slides.findIndex((x) => !x.ready);
-      return snap.slides.map((x, i) => ({ index: i, title: x.title, image: x.image, beat: beats[i], state: x.ready ? "ready" : snap.status === "making" && firstWaiting >= 0 && i < firstWaiting + 4 ? "making" : snap.status === "making" ? "waiting" : "failed" }));
+      return snap.slides.map((x, i) => ({ index: i, title: x.title, image: x.image, beat: beats[i], made: x.made ?? null, state: x.ready ? "ready" : snap.status === "making" && firstWaiting >= 0 && i < firstWaiting + 4 ? "making" : snap.status === "making" ? "waiting" : "failed" }));
     }
     const n = Math.max(total, beats.length, snap?.beatStatus?.length ?? 0);
     return Array.from({ length: n }, (_, i) => {
@@ -280,6 +280,8 @@ export function LessonStudio({ id }: { id: string }) {
             </ol>
             {isCopy ? (
               <p className="flex items-start gap-2 border-t border-[var(--border)] px-4 py-3 text-[0.82rem] text-[var(--text-muted)]" data-studio-copy-note=""><BookCopy size={14} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />{lesson?.copiedFrom?.teacherName}&apos;s lesson from your school library. Its boards stay as they made them; your students&apos; numbers are yours.</p>
+            ) : lesson?.slides ? (
+              <SlidesChatBox lesson={lesson} open={selected} draft={draft} setDraft={setDraft} onSend={() => void send()} sending={sending} error={error} />
             ) : (
             <div className="border-t border-[var(--border)] px-3 pb-3 pt-2">
               <History lesson={lesson} />
@@ -329,5 +331,70 @@ function History({ lesson }: { lesson?: TeachLesson }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * THE SLIDES CHAT, on the right (owner 2026-12-10: "the chat should do everything"). The teacher's messages and Aria's
+ * answers; anything about the open slide or the whole deck — say it differently, leave something out, add a slide in
+ * the same design, change what a slide shows, take one out, move one (lib/teach/slideChat.ts).
+ */
+function SlidesChatBox({ lesson, open, draft, setDraft, onSend, sending, error }: { lesson: TeachLesson; open: number; draft: string; setDraft: (v: string) => void; onSend: () => void; sending: boolean; error: string | null }) {
+  const thread = lesson.edits.slice(-12);
+  const busy = thread.some((e) => e.status === "running");
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [thread.length, busy]);
+  const ideas = [`Don't explain the picture on slide ${open + 1}`, `Make slide ${open + 1} simpler`, `Add a slide after slide ${open + 1} about `];
+  return (
+    <div className="flex max-h-[52%] min-h-[180px] flex-col border-t border-[var(--border)]" data-slides-chat="">
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-2.5">
+        {!thread.length && (
+          <p className="flex items-start gap-2 px-1 pb-2 text-[0.82rem] text-[var(--text-muted)]"><Sparkles size={14} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />Tell Aria what to change: what she says on a slide, what to leave out, new slides in your deck&apos;s design, the order.</p>
+        )}
+        <ul className="flex flex-col gap-2 pb-2">
+          {thread.map((e) => (
+            <li key={e.at} className="flex flex-col gap-1.5" data-chat-turn={e.status ?? "done"}>
+              <p className="ml-auto max-w-[88%] rounded-[16px] rounded-br-md bg-[var(--surface-2)] px-3 py-2 text-[0.86rem]">{e.instruction}</p>
+              <div className="flex max-w-[92%] items-start gap-2">
+                <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)]"><Sparkles size={12} aria-hidden="true" /></span>
+                {e.status === "running" ? (
+                  <p className="flex items-center gap-1.5 text-[0.84rem] text-[var(--text-muted)]"><Loader2 size={13} className="animate-spin" aria-hidden="true" /> Working on it… a new slide takes about a minute.</p>
+                ) : e.ok ? (
+                  <p className="text-[0.86rem] leading-snug" data-chat-reply="">{e.reply ?? "Done."}</p>
+                ) : (
+                  <p className="text-[0.86rem] text-[var(--danger)]">{e.error ?? "That did not work. Try saying it another way."}</p>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+        <div ref={end} />
+      </div>
+      <div className="px-3 pb-3 pt-1">
+        {!draft && !busy && (
+          <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5">
+            {ideas.map((t) => <button key={t} type="button" onClick={() => setDraft(t)} className="shrink-0 rounded-full border border-[var(--border)] px-2.5 py-1 text-[0.74rem] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text)]">{t.trim()}{t.endsWith(" ") ? "…" : ""}</button>)}
+          </div>
+        )}
+        {error && <p role="alert" className="mb-2 flex items-center gap-2 text-[0.82rem] text-[var(--danger)]"><RotateCcw size={13} aria-hidden="true" />{error}</p>}
+        <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--page)] px-3 pb-2 pt-2 focus-within:border-[var(--accent)]">
+          <label htmlFor="studio-box" className="text-[0.74rem] font-semibold text-[var(--text-muted)]">Ask Aria · slide {open + 1} is open</label>
+          <textarea
+            id="studio-box"
+            rows={2}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!busy) onSend(); } }}
+            disabled={busy}
+            placeholder="e.g. add a slide after this one on our prices, in the same design"
+            className="mt-1 block w-full resize-none bg-transparent text-[0.92rem] leading-[1.45] outline-none placeholder:text-[var(--text-faint)] disabled:opacity-50"
+            data-slides-chat-input=""
+          />
+          <div className="flex items-center justify-end">
+            <button type="button" onClick={onSend} disabled={!draft.trim() || sending || busy} aria-label="Send" className="grid size-8 place-items-center rounded-full bg-[var(--accent)] text-[var(--accent-on)] disabled:opacity-30" data-slides-chat-send=""><ArrowUp size={16} aria-hidden="true" /></button>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }

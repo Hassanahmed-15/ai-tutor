@@ -6,8 +6,7 @@ import { cleanInstruction, isSessionId, type BoardRevision } from "@/lib/teach/t
 import { progressiveSession, replaceProgressiveSession } from "@/lib/progressiveLectureStore";
 import { rewriteCanvasBoard } from "@/lib/progressiveLectureWorker";
 import { withSpendScope } from "@/lib/spend/scope";
-import { loadCanvasImage } from "@/lib/canvas/store";
-import { narrateSlide, saveSlidesDoc, slideBoard, slidesDoc } from "@/lib/teach/slides";
+import { runSlideChat } from "@/lib/teach/slideChat";
 
 /**
  * POST /api/teach/lessons/[id]/edit {sequence, instruction} — the teacher's change to one board. The board's words are
@@ -31,7 +30,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const instruction = cleanInstruction(body?.instruction);
   const seq = body?.sequence;
   if (!instruction) return NextResponse.json({ error: "Say what to change." }, { status: 400 });
-  // "Your slides, narrated": the slide stays exactly as the teacher made it; Aria's words for it are written again.
+  // "Your slides, narrated": the studio chat, for the whole deck (lib/teach/slideChat.ts).
   if (lesson.slides) return editSlide(req, me.id, id, lesson, seq, instruction);
   const session = await progressiveSession(me.id, id);
   if (!session) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -74,38 +73,40 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   return NextResponse.json({ lesson: saved, started: { at, sequence: seq } }, { status: 202 });
 }
 
+/**
+ * Narrated slides: the studio chat (lib/teach/slideChat.ts). The teacher's message — about the slide they have open or
+ * the whole deck — is planned into operations (explain again, add a slide in the deck's template, change a slide,
+ * take out, put back, move) and carried out after the answer (202); the studio polls until Aria's reply is in.
+ */
 async function editSlide(req: Request, teacherId: string, id: string, lesson: NonNullable<Awaited<ReturnType<typeof getLesson>>>, seq: unknown, instruction: string) {
-  const doc = await slidesDoc(id);
-  if (!doc) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  if (typeof seq !== "number" || !Number.isInteger(seq) || seq < 0 || seq >= doc.pages.length) return NextResponse.json({ error: "Pick a slide to change." }, { status: 400 });
-  const key = `${id}:${seq}`;
-  if (running.has(key)) return NextResponse.json({ error: "That slide is already being changed." }, { status: 409 });
+  const key = `${id}:chat`;
+  if (running.has(key)) return NextResponse.json({ error: "Aria is still working on your last message." }, { status: 409 });
+  const open = typeof seq === "number" && Number.isInteger(seq) && seq >= 0 ? seq : 0;
   const at = new Date().toISOString();
-  const saved = await saveLesson({ ...lesson, edits: [...lesson.edits, { at, sequence: seq, instruction, ok: false, status: "running" as const }].slice(-60) });
+  const history = lesson.edits.filter((e) => e.status !== "running").slice(-4).map((e) => ({ instruction: e.instruction, ...(e.reply ? { reply: e.reply } : {}) }));
+  const saved = await saveLesson({ ...lesson, edits: [...lesson.edits, { at, sequence: open, instruction, ok: false, status: "running" as const }].slice(-60) });
   running.add(key);
-  void withSpendScope({ tag: req.headers.get("x-aria-spend")?.slice(0, 80) ?? id, kind: "generation", userId: teacherId }, async () => {
+  void withSpendScope({ tag: req.headers.get("x-aria-spend")?.slice(0, 80) ?? `teach-${id}`, kind: "generation", userId: teacherId }, async () => {
     let ok = false;
     let error: string | undefined;
+    let reply: string | undefined;
+    let focus: number | null = null;
     try {
-      const page = doc.pages[seq];
-      const jpeg = await loadCanvasImage(teacherId, page.image);
-      if (!jpeg) throw new Error("The slide's picture could not be found.");
-      const { narration, costUsd } = await narrateSlide(page, { title: doc.title, n: seq + 1, total: doc.pages.length, prevTitle: doc.narrations[seq - 1]?.title, prevText: doc.pages[seq - 1]?.text, nextText: doc.pages[seq + 1]?.text, fidelity: doc.fidelity, imageDataUrl: `data:image/jpeg;base64,${jpeg.toString("base64")}`, instruction, current: doc.narrations[seq] });
-      const beat = await slideBoard(doc, seq, narration);
-      const latest = (await slidesDoc(id)) ?? doc;
-      await saveSlidesDoc({ ...latest, beats: latest.beats.map((b, j) => (j === seq ? beat : b)), narrations: latest.narrations.map((x, j) => (j === seq ? narration : x)), costUsd: latest.costUsd + costUsd });
+      const done = await runSlideChat(teacherId, id, instruction, open, history);
+      reply = done.reply;
+      focus = done.focus;
       ok = true;
     } catch (e) {
       error = e instanceof Error ? e.message.slice(0, 200) : "The change failed.";
-      console.warn(`[teach] slide edit ${key} failed:`, e);
+      console.warn(`[teach] slides chat ${id} failed:`, e);
     } finally {
       running.delete(key);
       const latest = await getLesson(teacherId, id).catch(() => null);
       if (latest) {
-        const edits = latest.edits.map((e) => (e.at === at && e.sequence === seq ? { ...e, ok, status: (ok ? "done" : "failed") as "done" | "failed", ...(error ? { error } : {}) } : e));
-        await saveLesson({ ...latest, edits, ...(latest.shareId ? { changedSincePublish: true } : {}) }).catch(() => undefined);
+        const edits = latest.edits.map((e) => (e.at === at ? { ...e, ok, status: (ok ? "done" : "failed") as "done" | "failed", ...(reply ? { reply } : {}), ...(focus !== null ? { focus, sequence: focus } : {}), ...(error ? { error } : {}) } : e));
+        await saveLesson({ ...latest, edits }).catch(() => undefined);
       }
     }
   });
-  return NextResponse.json({ lesson: saved, started: { at, sequence: seq } }, { status: 202 });
+  return NextResponse.json({ lesson: saved, started: { at, sequence: open } }, { status: 202 });
 }

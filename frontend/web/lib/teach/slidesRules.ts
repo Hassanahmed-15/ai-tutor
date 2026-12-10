@@ -72,16 +72,36 @@ type Box = { x: number; y: number; w: number; h: number };
 const inside = (b: Box, l: SlideLine) => { const cx = l.x + l.w / 2, cy = l.y + l.h / 2; return cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h; };
 
 /**
+ * A named part made EXACT (owner 2026-12-10: "it should mark exactly what it is teaching"): the slide's own printed
+ * lines inside the box the model gave. When they fill most of it, the part is those lines (their joined box, to the
+ * pixel the PDF printed them at) and they are what is highlighted; a box that is mostly picture stays as it was.
+ */
+export function exactRegion(b: Box, lines: SlideLine[]): { box: Box; lines: Box[] } {
+  const ls = lines.filter((l) => inside(b, l));
+  if (!ls.length) return { box: b, lines: [] };
+  const x = Math.min(...ls.map((l) => l.x)), y = Math.min(...ls.map((l) => l.y));
+  const u = { x, y, w: Math.max(...ls.map((l) => l.x + l.w)) - x, h: Math.max(...ls.map((l) => l.y + l.h)) - y };
+  if (u.w * u.h < 0.45 * b.w * b.h) return { box: b, lines: [] };
+  return { box: u, lines: ls.map((l) => ({ x: l.x, y: l.y, w: l.w, h: l.h })) };
+}
+
+/**
  * WHAT APPEARS ON WHICH SENTENCE (the slide comes alive; owner 2026-12-10). The parts Aria names come in on their
  * sentence; every other printed line comes in with the nearest named part before it in reading order (the title, above
  * them all, on the first sentence); with no named parts the lines are spread over the sentences in order. A slide with
  * no printed lines (a photo of a slide) is uncovered top to bottom, one band a sentence.
  */
-export function revealOf(narration: SlideNarration, lines: SlideLine[]): Array<Box & { s: number }> {
+export function revealOf(narration: SlideNarration, lines: SlideLine[]): Array<Box & { s: number; lines?: Box[] }> {
   const n = Math.max(1, narration.sentences.length);
   const round = (v: number) => Number(Math.max(0, Math.min(1, v)).toFixed(4));
   const box = (b: Box, s: number) => ({ x: round(b.x), y: round(b.y), w: round(Math.min(b.w, 1 - b.x)), h: round(Math.min(b.h, 1 - b.y)), s: Math.max(0, Math.min(n - 1, s)) });
-  const named = narration.regions.map((r) => box(r.box, r.s));
+  const named = narration.regions.map((r) => {
+    // Shown: the whole part as named (a card with its background, not just its words); marked: its exact lines.
+    const ex = exactRegion(r.box, lines);
+    const x = Math.min(r.box.x, ex.box.x), y = Math.min(r.box.y, ex.box.y);
+    const whole = { x, y, w: Math.max(r.box.x + r.box.w, ex.box.x + ex.box.w) - x, h: Math.max(r.box.y + r.box.h, ex.box.y + ex.box.h) - y };
+    return { ...box(whole, r.s), ...(ex.lines.length ? { lines: ex.lines.map((l) => { const k = box(l, 0); return { x: k.x, y: k.y, w: k.w, h: k.h }; }) } : {}) };
+  });
   const loose = lines.filter((l) => !narration.regions.some((r) => inside(r.box, l)));
   if (!lines.length && !named.length) {
     return Array.from({ length: n }, (_, i) => box({ x: 0, y: i / n, w: 1, h: 1 / n }, i));
@@ -92,9 +112,9 @@ export function revealOf(narration: SlideNarration, lines: SlideLine[]): Array<B
   }
   const order = [...named.map((r) => ({ y: r.y, x: r.x, s: r.s, named: true as const, b: r })), ...loose.map((l) => ({ y: l.y, x: l.x, s: -1, named: false as const, b: l }))].sort((a, b) => a.y - b.y || a.x - b.x);
   let carry = 0;
-  const out: Array<Box & { s: number }> = [];
+  const out: Array<Box & { s: number; lines?: Box[] }> = [];
   for (const o of order) {
-    if (o.named) { carry = o.s; out.push(box(o.b, o.s)); }
+    if (o.named) { carry = o.s; out.push(o.b as Box & { s: number; lines?: Box[] }); }
     else out.push(box(o.b, carry));
   }
   return out;
@@ -104,30 +124,142 @@ export function revealOf(narration: SlideNarration, lines: SlideLine[]): Array<B
  * One slide as a lesson board: the page as the picture (shown as printed), the regions as its parts, the pen circling
  * each region as its sentence is said. No notes column: the slide is the board.
  */
-export function slideBeat(opts: { lessonId: string; n: number; total: number; imageUrl: string; narration: SlideNarration; pageText: string; aspect: number; lines?: SlideLine[] }): Beat {
+export function slideBeat(opts: { lessonId: string; n: number; /** Its place in the deck now (slides can be added and moved); n by default. */ position?: number; total: number; imageUrl: string; narration: SlideNarration; pageText: string; aspect: number; lines?: SlideLine[] }): Beat {
   const { n, narration } = opts;
-  const parts = narration.regions.map((g, i) => ({
-    id: `r${i + 1}`, name: g.name, s: g.s,
-    x: Number((g.box.x + g.box.w / 2).toFixed(4)), y: Number((g.box.y + g.box.h / 2).toFixed(4)),
-    labelBox: { x: Number(g.box.x.toFixed(4)), y: Number(g.box.y.toFixed(4)), w: Number(g.box.w.toFixed(4)), h: Number(g.box.h.toFixed(4)) },
-  }));
+  const at = opts.position ?? n;
+  // The tutor points at the exact printed lines too (exactRegion), not the model's rough box.
+  const parts = narration.regions.map((g0, i) => {
+    const g = { ...g0, box: exactRegion(g0.box, opts.lines ?? []).box };
+    return {
+      id: `r${i + 1}`, name: g.name, s: g.s,
+      x: Number((g.box.x + g.box.w / 2).toFixed(4)), y: Number((g.box.y + g.box.h / 2).toFixed(4)),
+      labelBox: { x: Number(g.box.x.toFixed(4)), y: Number(g.box.y.toFixed(4)), w: Number(g.box.w.toFixed(4)), h: Number(g.box.h.toFixed(4)) },
+    };
+  });
   const cues = parts.map((p) => ({ s: p.s, at: 0.15, action: "circle" as const, target: p.id }));
   const spec = {
     v: 1 as const,
     heading: narration.title,
     notes: [],
-    stage: { kind: "illustration" as const, subject: `Slide ${n} as the teacher made it: ${narration.title}`, parts, labels: [], src: opts.imageUrl, paper: "#ffffff", fromDocument: { page: n, caption: narration.title }, slide: { aspect: Number(opts.aspect.toFixed(4)), reveal: revealOf(narration, opts.lines ?? []) }, description: opts.pageText.slice(0, 600) },
+    stage: { kind: "illustration" as const, subject: `Slide ${at} as the teacher made it: ${narration.title}`, parts, labels: [], src: opts.imageUrl, paper: "#ffffff", fromDocument: { page: at, caption: narration.title }, slide: { aspect: Number(opts.aspect.toFixed(4)), reveal: revealOf(narration, opts.lines ?? []) }, description: opts.pageText.slice(0, 600) },
     cues,
   };
   return {
     id: `slides-${opts.lessonId}-s${n}`,
     title: narration.title,
     script: narration.sentences.join(" "),
-    stepLabel: `${n} · ${narration.title}`,
-    slideKind: n === 1 ? "intro" : n === opts.total ? "recap" : "definition",
-    teacherMove: `Explain slide ${n} as the teacher made it.`,
+    stepLabel: `${at} · ${narration.title}`,
+    slideKind: at === 1 ? "intro" : at === opts.total ? "recap" : "definition",
+    teacherMove: `Explain slide ${at} as the teacher made it.`,
     points: narration.regions.map((g) => g.name).slice(0, 5),
     keyClaims: narration.sentences.slice(0, 3),
     draw: { caption: narration.title, ops: [{ kind: "canvasBoard", spec, at: 0, endAt: 1 }] },
   } as unknown as Beat;
+}
+
+/* ── THE SLIDES CHAT (owner 2026-12-10: "the chat on the right should do everything: change the script, don't explain
+ * this, add slides — in exactly the same template — with what the teacher said") ─────────────────────────────── */
+
+/** One thing the chat does to the deck. Slide numbers are positions in the deck as the teacher sees it (1-based). */
+export type SlideOp =
+  | { op: "explain"; slides: number[]; instruction: string }
+  | { op: "add"; after: number; title: string; points: string[]; picture?: string; explain?: string }
+  | { op: "change"; slide: number; change: string }
+  | { op: "remove"; slides: number[] }
+  | { op: "restore"; slides: number[] }
+  | { op: "move"; slide: number; to: number };
+
+export type SlideChatPlan = { reply: string; ops: SlideOp[] };
+
+/** The model's plan made safe: known ops only, slide numbers that exist, text bounded, at most 6 ops (3 new slides). */
+export function cleanChatPlan(raw: unknown, slides: number): SlideChatPlan | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const reply = str(r.reply, 600);
+  const pos = (v: unknown, max = slides) => { const k = Math.round(Number(v)); return Number.isInteger(k) && k >= 1 && k <= max ? k : null; };
+  const list = (v: unknown) => [...new Set((Array.isArray(v) ? v : [v]).map((x) => pos(x)).filter((x): x is number => x !== null))];
+  const ops: SlideOp[] = [];
+  let added = 0;
+  for (const o of Array.isArray(r.ops) ? r.ops : []) {
+    if (!o || typeof o !== "object" || ops.length >= 6) continue;
+    const x = o as Record<string, unknown>;
+    if (x.op === "explain") {
+      const s = list(x.slides ?? x.slide), instruction = str(x.instruction, 600);
+      if (s.length && instruction) ops.push({ op: "explain", slides: s, instruction });
+    } else if (x.op === "add" && added < 3) {
+      const title = str(x.title, 100);
+      const points = (Array.isArray(x.points) ? x.points : []).map((p) => str(p, 160)).filter(Boolean).slice(0, 6);
+      const after = Math.round(Number(x.after));
+      if (!title || !Number.isInteger(after) || after < 0 || after > slides) continue;
+      const picture = str(x.picture, 200), explain = str(x.explain, 600);
+      ops.push({ op: "add", after, title, points, ...(picture ? { picture } : {}), ...(explain ? { explain } : {}) });
+      added += 1;
+    } else if (x.op === "change") {
+      const s = pos(x.slide), change = str(x.change, 400);
+      if (s !== null && change) ops.push({ op: "change", slide: s, change });
+    } else if (x.op === "remove" || x.op === "restore") {
+      const s = list(x.slides ?? x.slide);
+      if (s.length) ops.push({ op: x.op, slides: s });
+    } else if (x.op === "move") {
+      const s = pos(x.slide), to = pos(x.to);
+      if (s !== null && to !== null && s !== to) ops.push({ op: "move", slide: s, to });
+    }
+  }
+  if (!reply && !ops.length) return null;
+  return { reply: reply || "Done.", ops };
+}
+
+/** The deck as the chat model reads it: each slide's place, title, printed words and what Aria says on it now. */
+export function deckForChat(pages: Array<{ text: string; lines: SlideLine[] }>, narrations: Array<SlideNarration | null>, hidden: number[]): string {
+  return pages.map((p, i) => {
+    const words = (p.lines.length ? p.lines.map((l) => l.t).join(" / ") : p.text).replace(/\s+/g, " ").slice(0, 320);
+    const said = narrations[i]?.sentences.join(" ").slice(0, 360) ?? "(not explained yet)";
+    return `Slide ${i + 1}${hidden.includes(i) ? " (taken out)" : ""}: "${narrations[i]?.title ?? ""}"\n  printed: ${words || "(a picture)"}\n  Aria says: ${said}`;
+  }).join("\n");
+}
+
+/**
+ * A slide inserted (at 0-based `at`), removed or moved, and what that does to the lesson's taken-out slides (their
+ * 0-based places): the same slides stay out wherever they now are.
+ */
+export function hiddenAfterInsert(hidden: number[], at: number): number[] {
+  return hidden.map((h) => (h >= at ? h + 1 : h));
+}
+export function hiddenAfterMove(hidden: number[], from: number, to: number): number[] {
+  return hidden.map((h) => {
+    if (h === from) return to;
+    if (from < to && h > from && h <= to) return h - 1;
+    if (from > to && h >= to && h < from) return h + 1;
+    return h;
+  });
+}
+export function moved<T>(list: T[], from: number, to: number): T[] {
+  const out = [...list];
+  const [x] = out.splice(from, 1);
+  out.splice(to, 0, x);
+  return out;
+}
+
+/**
+ * The slide a new one copies its look from: the nearest slide around where it goes that carries body text (three or
+ * more printed lines), never the deck's first (title) slide while there are others — else the deck's wordiest slide.
+ */
+export function templateSlide(pages: Array<{ lines: SlideLine[] }>, after: number): number {
+  if (!pages.length) return 0;
+  // The first slide is the deck's title slide: its look is for a cover, not for a page of points.
+  const usable = (i: number) => i >= 0 && i < pages.length && (i > 0 || pages.length === 1);
+  const near = [after - 1, after, after - 2, after + 1, after + 2].filter(usable);
+  const good = near.find((i) => pages[i].lines.length >= 3);
+  if (good !== undefined) return good;
+  let best = pages.length > 1 ? 1 : 0;
+  pages.forEach((p, i) => { if (usable(i) && p.lines.length > pages[best].lines.length) best = i; });
+  return best;
+}
+
+/** The middle of a generated picture cut to the deck's shape (the model draws 3:2; slides are usually 16:9). */
+export function cropToAspect(w: number, h: number, aspect: number): { x: number; y: number; w: number; h: number } {
+  if (!(aspect > 0)) return { x: 0, y: 0, w, h };
+  if (w / h > aspect) { const cw = Math.round(h * aspect); return { x: Math.round((w - cw) / 2), y: 0, w: cw, h }; }
+  const ch = Math.round(w / aspect);
+  return { x: 0, y: Math.round((h - ch) / 2), w, h: ch };
 }

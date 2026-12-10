@@ -125,7 +125,7 @@ export type IllustrationStage = {
      * slide), is wiped in on the sentence `s` that teaches it; until then it shows faintly. Absent: the slide is shown
      * whole at once, as before. The whole slide is shown once its last sentence has been said.
      */
-    reveal?: Array<{ x: number; y: number; w: number; h: number; s: number }>;
+    reveal?: Array<{ x: number; y: number; w: number; h: number; s: number; /** The exact printed lines of a named part (highlighted as it is taught). */ lines?: Array<{ x: number; y: number; w: number; h: number }> }>;
   };
   /** An openly licensed image found for this board (lib/canvas/boardImages.ts), shown with its credit. */
   credit?: { title: string; creator: string; license: string; sourceUrl: string; provider: string; /** Redrawn by the image model from it, not the original. */ redrawn?: boolean };
