@@ -39,11 +39,17 @@ const PICTURE_CHART = /\b(graphs?|charts?|bar charts?|axis|axes|legend|tables?|p
 
 /** Why an image model cannot draw this subject. Null means a photograph of a real thing is OK. */
 export function pictureRequestProblem(subject: string, parts: string[]): string | null {
-  const text = `${subject} ${parts.join(" ")}`;
+  // What the picture must NOT have is not what it is about: "no text", "without labels", "unlabelled" are instructions
+  // to the image model, and refused three typed-lecture pictures as "words" (browser test, 2026-12-10).
+  const text = `${subject} ${parts.join(" ")}`
+    .replace(/\b(?:no|without|free of|not|never|nor|avoid(?:ing)?)\s+(?:any\s+)?(?:text|labels?|lettering|words?|captions?|annotations?|numbers?|symbols?)(?:\s*(?:,|or|and)\s*(?:text|labels?|lettering|words?|captions?|annotations?|numbers?|symbols?))*/gi, " ")
+    .replace(/\bun-?labell?ed\b/gi, " ");
   if (/\b(world maps?|ocean currents?|maps? of|weather systems?|trade winds?|ITCZ|pressure belts?|atmospheric circulation|latitude)\b/i.test(text)) return "a map or spatial model";
   if (PICTURE_CHART.test(text)) return "a chart, table or argument";
   if (/\b\d{2,}\b|\b(pairs? of|sets? of|number of|counts?|twice as many|half as many)\b/i.test(text)) return "an exact count or number";
-  if (/\b(questions?|marks?|marking|command words?|labels?|text|words?|notation|symbols?|formula|equation|card)\b|\b2?n\s*=/i.test(text)) return "words, symbols or an exam card";
+  const words = text.match(/\b(questions?|marks?|marking|command words?|labels?|text|words?|notation|symbols?|formula|equation|card)\b|\b2?n\s*=/i);
+  // The word that refused it is named, so the next refusal can be traced to its cause.
+  if (words) return `words, symbols or an exam card ("${words[0]}")`;
   // Working, conversions and units are maths, whatever the subject ("Units of measure" was sent to the
   // image model and rejected for drawing its own numbers; diagram lab, 2026-10-17).
   if (/\b(worked examples?|conversions?|convert\w*|units? of|calculat\w*|rearrang\w*|substitut\w*|logarithms?|indices|powers? of)\b/i.test(text)) return "working or units";

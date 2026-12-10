@@ -82,10 +82,34 @@ export type PicturePart = {
    * perfect"). Absent: no line is drawn.
    */
   labelBox?: { x: number; y: number; w: number; h: number };
+  /**
+   * The box round the part (fractions of the picture), found by the grounding model and kept only when it holds
+   * the located point (lib/canvas/pictureMotion.ts): what a picture template zooms to and lights.
+   */
+  box?: { x: number; y: number; w: number; h: number };
+};
+
+/**
+ * HOW A PICTURE MOVES WITH THE NARRATION (owner, 2026-12-09; lib/anim/visualTemplates.ts): the template the picture
+ * agent chose, and the board's moments — which part each is about and how far into its sentence the part is named
+ * — so the camera, the light and the labels move as Aria says each name. Typed-lecture textbook pictures only, in
+ * the standard lecture only; absent, the picture is put up still as before.
+ */
+export type PictureMotion = {
+  template: "drift" | "tour" | "spotlight" | "build" | "detail-first" | "path" | "compare";
+  /** Why the agent chose it (logs and QA). */
+  why?: string;
+  keyframes: Array<{ sentence: number; target: string | null; label: boolean; at: number }>;
+  /** Words in each sentence of the board's narration (the timeline's clock). */
+  words: number[];
 };
 
 export type IllustrationStage = {
   kind: "illustration";
+  /** The picture plays a template while Aria speaks (lib/canvas/pictureMotion.ts). */
+  motion?: PictureMotion;
+  /** The picture's own outlines as ink (transparent PNG, lib/canvas/pictureInk.ts), for the "drawn-on" board template. */
+  inkSrc?: string;
   /** One sentence describing the picture, in its canonical textbook view. No text in the picture. */
   subject: string;
   parts: PicturePart[];
@@ -580,8 +604,49 @@ export type LabDrawing =
     }
   | { kind: "view3d"; template: string; args: Record<string, unknown>; stepSentence: number[]; alt: string };
 
+/**
+ * BOARD TEMPLATES (owner, 2026-12-10: "make more templates of lec … overall slide like how text and image appear";
+ * "implement all these … with an agent deciding which one to choose"). How a whole board is composed and revealed,
+ * on top of its stage. Chosen per board by the board director (lib/canvas/boardDirector.ts), checked against the
+ * narration and timed on the final script (lib/canvas/boardTemplates.ts), played by components/canvas/BoardTemplateView.tsx.
+ * Every moment is a sentence `s` and the place in it (`at`, 0–1) where its words are said. Standard lecture only.
+ */
+export type TemplateMoment = { s: number; at: number };
+export type BoardTemplateKind = "drawn" | "drawn-on" | "opener" | "callouts" | "key-idea" | "timeline" | "big-number" | "quote";
+export type BoardTemplate = { words: number[]; why?: string } & (
+  /** 1. Drawn as spoken: each element appears (and the pen draws it) when its name is said. Mark id → its moment's `at`. */
+  | { kind: "drawn"; drawAt: Record<string, number> }
+  /** 2. Picture drawn on: ink outlines first, then each named part coloured in, then the rest. */
+  | { kind: "drawn-on"; ink: string }
+  /** 3. Full-screen scene opener: the picture fills the board, the title written, one line under it. */
+  | { kind: "opener"; subtitle: string; subtitleAt: TemplateMoment }
+  /** 4. Full-screen picture with callouts: each named part lit, its card popping up (cards from the notes). */
+  | { kind: "callouts"; cards: Array<{ part: string; note?: string } & TemplateMoment> }
+  /** 5. Key idea: one short claim; its key phrases underlined or circled as they are said. */
+  | { kind: "key-idea"; lines: string[]; marks: Array<{ line: number; phrase: string; style: "underline" | "circle" } & TemplateMoment> }
+  /** 6. Timeline: a line drawn across; each event appears as its date is said. */
+  | { kind: "timeline"; events: Array<{ date: string; label: string } & TemplateMoment> }
+  /** 7. Big number: counts up as it is said, a line of context, the working written under it. */
+  | { kind: "big-number"; value: number; display: string; label: string; at: TemplateMoment; working?: string; workingAt?: TemplateMoment }
+  /** 8. Source or quote card: the words written as they are read, then who said them. */
+  | { kind: "quote"; text: string; who: string; source?: string; from: TemplateMoment; to: TemplateMoment; whoAt: TemplateMoment }
+);
+/** The director's choice for a planned board, before it is checked and timed. */
+export type BoardTemplateChoice = { why?: string } & (
+  | { kind: "drawn" }
+  | { kind: "drawn-on" }
+  | { kind: "opener"; subtitle: string }
+  | { kind: "callouts" }
+  | { kind: "key-idea"; lines: string[]; marks: Array<{ phrase: string; style: "underline" | "circle" }> }
+  | { kind: "timeline"; events: Array<{ date: string; label: string }> }
+  | { kind: "big-number"; said: string; label: string; working?: string }
+  | { kind: "quote"; text: string; who: string; source?: string }
+);
+
 export type CanvasBoardSpec = {
   v: 1;
+  /** How the whole board is composed and revealed (see BoardTemplate). Absent: the board as its stage draws it. */
+  template?: BoardTemplate;
   /** The drawing the lab engines made for this board (lib/canvas/labDrawing.ts); absent unless CANVAS_LAB_VISUALS=on. */
   lab?: LabDrawing;
   /**
@@ -687,6 +752,15 @@ export type CanvasPlanBeat = {
    * word lists never generalised).
    */
   visualType?: "thing" | "diagram" | "quantity" | "math" | "sequence" | "comparison" | "concept";
+  /**
+   * How this board's picture moves with the narration, chosen by the picture agent (lib/canvas/pictureAgent.ts,
+   * owner 2026-12-09), with its second choice for when the board before has the same one.
+   */
+  pictureTemplate?: PictureMotion["template"];
+  pictureTemplateAlt?: PictureMotion["template"];
+  pictureTemplateWhy?: string;
+  /** How the whole board is composed, chosen by the board director (lib/canvas/boardDirector.ts, owner 2026-12-10). */
+  boardTemplate?: BoardTemplateChoice;
   /**
    * What Aria writes on the board as she speaks (owner, 2026-10-17: "whatever Aria speaks, at least
    * 60–80% should appear on the board"): the planner's short phrase for a sentence, shown on exactly

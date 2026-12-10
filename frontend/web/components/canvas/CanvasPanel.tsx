@@ -1,6 +1,10 @@
 "use client";
 
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { MovingPicture, PictureMotionContext, usePictureMotionLive } from "./PictureMotion";
+import { BoardTemplateView, CalloutsPicture, DrawnOnPicture, OpenerPicture } from "./BoardTemplateView";
+import { DRAWN_LATEST } from "@/lib/canvas/boardTemplates";
+import { isPlainTextbookPicture } from "@/lib/canvas/pictureMotion";
 import { codeTokens, commentMarker } from "@/lib/canvas/codeTokens";
 import { BlocksView } from "./BlocksView";
 import { isWebKit, WebKitHtml } from "./webkitHtml";
@@ -12,7 +16,7 @@ import { codeScrollTop, fitValue, graphPoint, INK, textWidth, wrap, type Mark, t
 import { isCourseBoard } from "@/lib/canvas/lessonSubject";
 import { pictureOf } from "@/lib/canvas/pictureTalk";
 import { edgeBends, edgeCurve, edgeDetour, edgeKey } from "@/lib/canvas/structure";
-import { PANEL_H, PANEL_W, type CanvasBoardSpec, type GraphStage } from "@/lib/canvas/types";
+import { PANEL_H, PANEL_W, type BoardTemplate, type CanvasBoardSpec, type GraphStage } from "@/lib/canvas/types";
 import { CHALK, type BoardTheme } from "@/lib/canvas/theme";
 import { COURSE_FONT_FAMILY, COURSE_FONT_STACK } from "@/lib/anim/boardFont";
 import { stackAt } from "@/lib/canvas/callStack";
@@ -90,11 +94,23 @@ export function CanvasPanel({ layout, spec, shownThrough, sentenceProgress, live
   const pencil = cards === "sticky" && Boolean(cardNumbers?.size);
   // A note rolls off the notes column when a later note takes its slot (lib/canvas/layout.ts).
   // A rolled-off note, or a page of working wiped for the next one (lib/canvas/layout.ts), is gone.
-  const visible = layout.marks.filter((m) => m.s <= shownThrough && !((m.type === "note" || m.type === "equation" || m.type === "partLink") && m.until !== undefined && shownThrough >= m.until) && (!concealStage || m.type === "heading" || m.type === "note"));
+  // A moving picture (components/canvas/PictureMotion.tsx) draws its own labels and light while it plays: the still
+  // picture's callouts, note lines and spotlight, placed on the unmoved picture, wait until it is done.
+  const boardClock = useContext(PictureMotionContext);
+  const pictureTemplate = pictureTemplateOf(spec, Boolean(boardClock));
+  const moving = useMovingPicture(spec) || Boolean(pictureTemplate);
+  // DRAWN AS SPOKEN (board template "drawn", lib/canvas/boardTemplates.ts): on the live board each part of the diagram
+  // appears when its name is reached in the sentence, so the pen (MarkerWriter) draws it as Aria says it.
+  const drawAt = spec.template?.kind === "drawn" && live && Number.isFinite(shownThrough) ? spec.template.drawAt : null;
+  // The sentence's first mark is up as the sentence starts (her voice waits for its writing to begin), and none waits
+  // past DRAWN_LATEST — lectures written before that rule (the IELTS lecture, 2026-12-10) play by it too.
+  const drawnFirst = drawAt ? Math.min(...layout.marks.filter((m) => m.s === shownThrough && m.type !== "heading").map((m) => drawAt[m.id] ?? 0), 1) : 0;
+  const waitsForWord = (m: Mark) => Boolean(drawAt && m.s === shownThrough && Math.min(DRAWN_LATEST, drawAt[m.id] ?? 0) > Math.max(drawnFirst, sentenceProgress + 0.005));
+  const visible = layout.marks.filter((m) => m.s <= shownThrough && !((m.type === "note" || m.type === "equation" || m.type === "partLink") && m.until !== undefined && shownThrough >= m.until) && (!concealStage || m.type === "heading" || m.type === "note") && !(moving && (m.type === "callout" || m.type === "partLink")) && !waitsForWord(m));
   const headingW = layout.targets.heading?.w ?? 200;
   return (
     <InkDrawing.Provider value={live && !reducedMotion}>
-    <g className={`${live && !reducedMotion ? "cv-live" : "cv-settled"}${spot ? " cv-spot" : ""}${recap && pencil && !reducedMotion ? " cv-recap" : ""}${isCourseBoard(spec) ? " cv-course" : ""}`} style={isCourseBoard(spec) ? { fontFamily: COURSE_FONT_STACK } : undefined}>
+    <g data-board-template={spec.template?.kind} className={`${live && !reducedMotion ? "cv-live" : "cv-settled"}${spot ? " cv-spot" : ""}${recap && pencil && !reducedMotion ? " cv-recap" : ""}${isCourseBoard(spec) ? " cv-course" : ""}`} style={isCourseBoard(spec) ? { fontFamily: COURSE_FONT_STACK } : undefined}>
       <g className="cv-lift">
         {/* The shadow is a picture baked once (LessonCanvas paperShadow): a live blur filter under
             every board was re-blurred on every frame of a camera flight, and the flights stuttered. */}
@@ -104,7 +120,8 @@ export function CanvasPanel({ layout, spec, shownThrough, sentenceProgress, live
             forced the whole board through an extra compositing pass per frame. */}
         {/* A whiteboard is clean: no paper grain. The slate stays for the chalk theme. */}
         {chalk ? <SlateSurface /> : null}
-        <Ink points={[{ x: 48, y: 88 }, { x: 48 + (headingW + 20) * 0.5, y: 86.5 }, { x: Math.min(PANEL_W - 48, 48 + headingW + 20), y: 88.5 }]} width={4.2} color="#f59e0b" opacity={0.6} />
+        {/* The heading's rule — not on a board whose template took the heading away (lib/canvas/layout.ts applyBoardTemplate). */}
+        {layout.marks.some((m) => m.type === "heading") && <Ink points={[{ x: 48, y: 88 }, { x: 48 + (headingW + 20) * 0.5, y: 86.5 }, { x: Math.min(PANEL_W - 48, 48 + headingW + 20), y: 88.5 }]} width={4.2} color="#f59e0b" opacity={0.6} />}
         {spec.visualFallback && <title>{spec.visualFallback.message}</title>}
         {visible.map((mark) => (
           <MarkView key={mark.id} mark={mark} layout={layout} spec={spec} shownThrough={shownThrough} sentenceProgress={sentenceProgress} vars={vars} ghostVars={ghostVars} focused={focusId === mark.id} focusId={focusId} carry={carryFrom[mark.id]} targetRect={layout.targets[mark.id]} reducedMotion={reducedMotion} chalk={chalk} cardLook={cards} cardNo={cardNumbers ? (cardNumbers.get(mark.id) ?? 0) : undefined} cardDone={doneIds?.has(mark.id)} cardOpen={openId === mark.id} pencil={pencil} />
@@ -112,7 +129,7 @@ export function CanvasPanel({ layout, spec, shownThrough, sentenceProgress, live
         {/* Every picture board (owner, 2026-11-12: typed lessons as courses) — except the student's own PDF figure:
             its 42% dimming stayed over the crop after a check question and read as "a black box over the figure"
             (re-test, 2026-11-25). Aria's pointer still goes to each part. */}
-        {!(spec.stage.kind === "illustration" && spec.stage.fromDocument) && <PictureSpotlight layout={layout} focusId={focusId} live={live && !reducedMotion} />}
+        {!(spec.stage.kind === "illustration" && spec.stage.fromDocument) && !moving && <PictureSpotlight layout={layout} focusId={focusId} live={live && !reducedMotion} />}
       </g>
     </g>
     </InkDrawing.Provider>
@@ -544,6 +561,9 @@ function renderMark({ mark, layout, spec, shownThrough, sentenceProgress, vars, 
     case "arrow":
       if (pencil) return <PencilArrow mark={mark} vars={vars} focused={focused} reducedMotion={reducedMotion} chalk={Boolean(chalk)} />;
       return <ArrowView mark={mark} vars={vars} focused={focused} reducedMotion={reducedMotion} />;
+    case "template":
+      // A slate board template (key idea, timeline, big number, quote), drawn by its own pen in step with Aria.
+      return <BoardTemplateView template={mark.template} heading={spec.heading} />;
     case "picture":
       // A maths figure drawn white on black (lib/canvas/mathsPicture.ts) is part of the board itself: no
       // paper, tape or frame, and put up at once rather than traced by the pencil.
@@ -863,6 +883,29 @@ export function NaturalLayer({ layout, spec, shownThrough, live, reducedMotion, 
  * board (NaturalLayer) and its colours are its own.
  */
 function PictureCard({ mark, spec, chalk }: { mark: Extract<Mark, { type: "picture" }>; spec: CanvasBoardSpec; chalk: boolean }) {
+  const moving = useMovingPicture(spec);
+  const clock = useContext(PictureMotionContext);
+  const template = pictureTemplateOf(spec, Boolean(clock));
+  // A BOARD TEMPLATE ON THE PICTURE (components/canvas/BoardTemplateView.tsx): a full-screen opener or callouts, or the
+  // picture drawn on while it is taught. The picture is placed where the layout put it, filling it edge to edge.
+  if (template && mark.src && spec.stage.kind === "illustration") {
+    const stage = spec.stage;
+    const renderImage = ({ width, height, href }: { width: number; height: number; href?: string }) => <BoardImage key={href ?? mark.src} src={href ?? mark.src!} x={mark.rect.x} y={mark.rect.y} width={width} height={height} preserveAspectRatio="xMidYMid slice" />;
+    return (
+      <g className="cv-in cv-picture" data-no-marker="">
+        {template.kind === "drawn-on" && chalk && (
+          <>
+            <rect x={mark.rect.x - 12} y={mark.rect.y - 12} width={mark.rect.w + 24} height={mark.rect.h + 24} rx={6} fill="#f8f6f0" />
+            <rect x={mark.rect.x + 18} y={mark.rect.y - 26} width={92} height={28} fill="#efe3bf" opacity={0.82} transform={`rotate(-9 ${mark.rect.x + 64} ${mark.rect.y - 12})`} />
+            <rect x={mark.rect.x + mark.rect.w - 110} y={mark.rect.y - 26} width={92} height={28} fill="#efe3bf" opacity={0.82} transform={`rotate(8 ${mark.rect.x + mark.rect.w - 64} ${mark.rect.y - 12})`} />
+          </>
+        )}
+        {template.kind === "opener" && <OpenerPicture stage={stage} rect={mark.rect} heading={spec.heading} renderImage={renderImage} t={template} />}
+        {template.kind === "callouts" && <CalloutsPicture stage={stage} rect={mark.rect} heading={spec.heading} renderImage={renderImage} t={template} />}
+        {template.kind === "drawn-on" && <DrawnOnPicture stage={stage} rect={mark.rect} heading={spec.heading} paper={mark.paper} renderImage={renderImage} t={template} />}
+      </g>
+    );
+  }
   return (
     // A course picture is already drawn: it is put up at once, not traced by the pencil (owner,
     // 2026-10-25: tracing its frame held the board in "a long pause" before anything was written).
@@ -875,6 +918,15 @@ function PictureCard({ mark, spec, chalk }: { mark: Extract<Mark, { type: "pictu
           <rect x={mark.rect.x + mark.rect.w - 110} y={mark.rect.y - 26} width={92} height={28} fill="#efe3bf" opacity={0.82} transform={`rotate(8 ${mark.rect.x + mark.rect.w - 64} ${mark.rect.y - 12})`} />
         </>
       )}
+      {moving && mark.src && spec.stage.kind === "illustration" ? (
+        <MovingPicture
+          stage={spec.stage}
+          rect={mark.rect}
+          paper={mark.paper}
+          renderImage={({ width, height }) => <BoardImage key={mark.src} src={mark.src!} x={0} y={0} width={width} height={height} preserveAspectRatio="xMidYMid slice" />}
+        />
+      ) : (
+      <>
       <clipPath id={`clip-${mark.id}`}>
         <rect x={mark.rect.x} y={mark.rect.y} width={mark.rect.w} height={mark.rect.h} rx={16} />
       </clipPath>
@@ -887,8 +939,28 @@ function PictureCard({ mark, spec, chalk }: { mark: Extract<Mark, { type: "pictu
         </text>
       )}
       <rect x={mark.rect.x} y={mark.rect.y} width={mark.rect.w} height={mark.rect.h} rx={16} fill="none" stroke="#e7e2d6" strokeWidth={2} />
+      </>
+      )}
     </g>
   );
+}
+
+/** This board's picture is moving now: a typed lecture's textbook picture with a template, on the live board. */
+function useMovingPicture(spec: CanvasBoardSpec): boolean {
+  const live = usePictureMotionLive(spec.stage.kind === "illustration" ? spec.stage : null);
+  return live && isPlainTextbookPicture(spec) && !pictureTemplateOf(spec, true);
+}
+
+/**
+ * The board template that takes over the picture card: a full-screen opener or callouts (always: it is the board's
+ * layout), or drawn-on while the board is being taught (once taught, the finished picture is the ordinary card).
+ */
+function pictureTemplateOf(spec: CanvasBoardSpec, live: boolean): Extract<BoardTemplate, { kind: "opener" | "callouts" | "drawn-on" }> | null {
+  const t = spec.template;
+  if (!t || spec.stage.kind !== "illustration" || !spec.stage.src) return null;
+  if (t.kind === "opener" || t.kind === "callouts") return t;
+  if (t.kind === "drawn-on" && live) return t;
+  return null;
 }
 
 /**

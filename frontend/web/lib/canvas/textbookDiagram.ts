@@ -2,9 +2,11 @@ import "server-only";
 
 import type OpenAI from "openai";
 import { costFor } from "../modelPricing";
-import { drawIllustration, illustrationImageModel, locateParts, prepareStoredIllustration, trustedParts, verifyParts } from "../illustratedBoard";
+import { drawIllustration, illustrationImageModel, locateParts, prepareStoredIllustration, textRedrawModel, trustedParts, verifyParts } from "../illustratedBoard";
 import { loadSharedCanvasImage, loadSharedDiagramRecord, saveSharedCanvasImage, saveSharedDiagramRecord } from "./store";
 import { TEXTBOOK_STYLE_VERSION, textbookDiagramKey, textbookPrompt } from "./textbookPrompt";
+import { groundParts, openrouterConfigured } from "../openrouter";
+import { boxesThatAgree, pictureTemplatesOn } from "./pictureMotion";
 
 export { TEXTBOOK_STYLE_VERSION, textbookDiagramKey, textbookPrompt };
 
@@ -31,7 +33,8 @@ export { TEXTBOOK_STYLE_VERSION, textbookDiagramKey, textbookPrompt };
 
 const CHECK_MODEL = process.env.ILLUSTRATION_LOCATE_MODEL ?? "gpt-5.6-luna";
 
-export type DiagramPart = { name: string; x: number; y: number };
+/** `box`: the part's region, for the picture's motion (lib/canvas/pictureMotion.ts); only when it agrees with the point. */
+export type DiagramPart = { name: string; x: number; y: number; box?: { x: number; y: number; w: number; h: number } };
 export type DiagramRecord = {
   key: string;
   subject: string;
@@ -121,7 +124,10 @@ export async function textbookDiagram(openai: OpenAI, subject: string, parts: st
     const [record, image] = await Promise.all([loadSharedDiagramRecord<DiagramRecord>(key), loadSharedCanvasImage(key)]);
     if (record?.check.accurate && image && record.parts.length) {
       const stored = await prepareStoredIllustration(image);
-      return { key, display: stored.display, paper: stored.paper, parts: record.parts, cached: true, costUsd: stored.costUsd, log: "verified diagram reused" };
+      // A diagram remembered before its parts had boxes gets them now (one cheap call) and keeps them.
+      const boxed = record.parts.some((p) => p.box) ? { parts: record.parts, costUsd: 0, note: "" } : await withBoxes(stored.display, record.parts, options.budget);
+      if (boxed.costUsd) await saveSharedDiagramRecord(key, { ...record, parts: boxed.parts }).catch(() => undefined);
+      return { key, display: stored.display, paper: stored.paper, parts: boxed.parts, cached: true, costUsd: stored.costUsd + boxed.costUsd, log: `verified diagram reused${boxed.note}` };
     }
   }
 
@@ -134,7 +140,9 @@ export async function textbookDiagram(openai: OpenAI, subject: string, parts: st
   let best: Attempt | undefined;
   for (let attempt = 1; attempt <= 2; attempt++) {
     if (attempt > 1 && options.budget.left() < 100_000) break;
-    const picture = await drawIllustration(openai, textbookPrompt(subject, parts, corrections));
+    // A first picture with words in it is redrawn by gpt-image-2 (owner, 2026-12-09); any other fault by the same model.
+    const model = attempt > 1 && best?.verdict.textInImage ? textRedrawModel() : illustrationImageModel();
+    const picture = await drawIllustration(openai, textbookPrompt(subject, parts, corrections), model);
     costUsd += picture.costUsd;
     let verdict = await checkTextbookPicture(openai, picture.jpeg, subject, parts);
     costUsd += verdict.costUsd;
@@ -144,6 +152,7 @@ export async function textbookDiagram(openai: OpenAI, subject: string, parts: st
       costUsd += located.costUsd;
       if (located.textInImage) verdict = { ...verdict, textInImage: true, problems: [...verdict.problems, "letters or numbers drawn in the picture"] };
     }
+    if (!passes(verdict)) void keepRejected(key, attempt, picture.display, verdict);
     if (faultsOf(verdict) < (best ? faultsOf(best.verdict) : Infinity)) best = { picture, verdict, located };
     if (passes(verdict)) break;
     corrections = [...verdict.problems, ...verdict.missing.map((m) => `show the ${m} clearly`), ...(verdict.textInImage ? ["remove every letter, number and label"] : [])];
@@ -164,7 +173,10 @@ export async function textbookDiagram(openai: OpenAI, subject: string, parts: st
   // could not run — located surely. An unfound or unvouched part is not returned, so never labelled.
   const found = verified ? second!.parts : located.parts;
   if (found.length < Math.max(2, Math.ceil(parts.length * 0.6))) throw new Error(`only ${found.length} of ${parts.length} parts could be found on the diagram`);
-  const placed: DiagramPart[] = trustedParts(located.parts, second).map((p) => ({ name: p.name, x: p.x, y: p.y }));
+  const pointed: DiagramPart[] = trustedParts(located.parts, second).map((p) => ({ name: p.name, x: p.x, y: p.y }));
+  const boxed = await withBoxes(best.picture.display, pointed, options.budget);
+  costUsd += boxed.costUsd;
+  const placed = boxed.parts;
   const dropped = found.length - placed.length;
 
   // 5. Stored, with its verified record when it may be shared. An unverified one is shown but not
@@ -173,7 +185,7 @@ export async function textbookDiagram(openai: OpenAI, subject: string, parts: st
   if (options.share) {
     await saveSharedCanvasImage(key, best.picture.display).catch(() => undefined);
     if (verified) {
-      const record: DiagramRecord = { key, subject, parts: placed, check: { accurate: true, problems: best.verdict.problems }, model: illustrationImageModel(), style: TEXTBOOK_STYLE_VERSION, createdAt: new Date().toISOString() };
+      const record: DiagramRecord = { key, subject, parts: placed, check: { accurate: true, problems: best.verdict.problems }, model: best.picture.model, style: TEXTBOOK_STYLE_VERSION, createdAt: new Date().toISOString() };
       await saveSharedDiagramRecord(key, record).catch(() => undefined);
     }
   }
@@ -181,6 +193,49 @@ export async function textbookDiagram(openai: OpenAI, subject: string, parts: st
     `${placed.length}/${parts.length} parts located`,
     verified ? (second!.corrected.length ? `corrected ${second!.corrected.join(", ")}` : "") : `not verified${dropped ? `, ${dropped} unsure part${dropped === 1 ? "" : "s"} left unlabelled` : ""}`,
     verified && second!.rejected.length ? `dropped ${second!.rejected.join(", ")}` : "",
+    boxed.note.replace(/^, /, ""),
   ].filter(Boolean);
-  return { key, display: best.picture.display, paper: best.picture.paper, parts: placed, cached: false, costUsd, log: `generated, checked${corrections.length ? " after one correction" : ""}, ${notes.join(", ")}` };
+  return { key, display: best.picture.display, paper: best.picture.paper, parts: placed, cached: false, costUsd, log: `generated by ${best.picture.model}, checked${corrections.length ? " after one correction" : ""}, ${notes.join(", ")}` };
+}
+
+/**
+ * Boxes round the located parts, for the picture's motion (owner, 2026-12-09): Gemini Flash-Lite through OpenRouter,
+ * ~$0.001. A box is kept only when the twice-checked point lies in it (boxesThatAgree), so the camera never zooms
+ * onto the wrong part; without a box a part keeps its point. Never fails the picture.
+ */
+async function withBoxes(display: Buffer, parts: DiagramPart[], budget: Budget): Promise<{ parts: DiagramPart[]; costUsd: number; note: string }> {
+  // Measured ~6 s: worth it whenever a little time is left (the trench boards of a 4-board lecture had too little for
+  // the first threshold of 30 s and moved on points alone, 2026-12-09).
+  const left = budget.left();
+  if (!pictureTemplatesOn() || !openrouterConfigured() || !parts.length) return { parts, costUsd: 0, note: "" };
+  if (left < 14_000) return { parts, costUsd: 0, note: ", no time to box parts" };
+  try {
+    let grounded = await groundParts(display, "image/jpeg", parts.map((p) => p.name), Math.min(25_000, left - 6_000));
+    let cost = grounded.costUsd ?? 0;
+    // Nothing readable came back: asked once more while there is time (a second answer is usually well formed).
+    if (!grounded.parts.length && budget.left() > 14_000) {
+      grounded = await groundParts(display, "image/jpeg", parts.map((p) => p.name), Math.min(20_000, budget.left() - 6_000));
+      cost += grounded.costUsd ?? 0;
+    }
+    const agreed = boxesThatAgree(parts, grounded.parts);
+    const n = agreed.filter((p) => p.box).length;
+    return { parts: agreed, costUsd: cost, note: `, ${n}/${parts.length} boxed${grounded.parts.length > n ? ` (${grounded.parts.length - n} box(es) disagreed with the point)` : ""}` };
+  } catch (error) {
+    return { parts, costUsd: 0, note: `, boxes failed (${(error as Error).message.slice(0, 60)})` };
+  }
+}
+
+/** Development only: a picture the checks rejected is kept with its verdict (.lab-cache/rejected-pictures), to see why. */
+async function keepRejected(key: string, attempt: number, display: Buffer, verdict: unknown): Promise<void> {
+  if (process.env.NODE_ENV === "production") return;
+  try {
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    const path = await import("node:path");
+    const dir = path.join(process.cwd(), ".lab-cache", "rejected-pictures");
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, `${key}-${attempt}.jpg`), display);
+    await writeFile(path.join(dir, `${key}-${attempt}.json`), JSON.stringify(verdict, null, 1));
+  } catch {
+    // Never fails the lecture.
+  }
 }

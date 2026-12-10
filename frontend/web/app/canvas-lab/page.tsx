@@ -357,7 +357,7 @@ function Scrubber({ lecture }: { lecture: Lecture }) {
       </div>
       <div className="relative min-h-0 flex-1">
         {notesSections.length > 0 && <LessonNotesPanel sections={notesSections} current={board} clock={sentence + Math.min(0.999, progress)} asked={[{ id: "demo", index: 0, question: "Why do we divide and not multiply?", answer: "Because speed is the distance for each single second, so we share the distance across the seconds." }]} onReplay={(i) => setBoard(i)} />}
-        <LessonCanvas panels={panels} currentIndex={board} sentence={predict ? predict.at - 1 : sentence} sentenceProgress={predict ? 1 : progress} speed={labRate} finished={predict ? false : finished} waitingForStudent={predict ? true : finished} predictCard={predict?.card} checkFlow={Boolean(predict)} playing={!finished && !paused} topic={lecture.topic} onSpeak={(t) => console.log("[speak]", t)} onTellAria={(t) => console.log("[aria]", t)} onContinue={() => { setBoard((b) => Math.min(panels.length - 1, b + 1)); setSentence(0); setFinished(false); }} />
+        <LessonCanvas panels={panels} currentIndex={board} sentence={predict ? predict.at - 1 : sentence} sentenceProgress={predict ? 1 : progress} speed={labRate} finished={predict ? false : finished} waitingForStudent={predict ? true : finished} predictCard={predict?.card} checkFlow={Boolean(predict)} pictureMotion playing={!finished && !paused} topic={lecture.topic} onSpeak={(t) => console.log("[speak]", t)} onTellAria={(t) => console.log("[aria]", t)} onContinue={() => { setBoard((b) => Math.min(panels.length - 1, b + 1)); setSentence(0); setFinished(false); }} />
       </div>
     </main>
   );

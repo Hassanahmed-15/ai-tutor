@@ -2464,14 +2464,24 @@ export function LessonPlayer({
           const boardSentence = sentenceIndex - bridge;
           if (boardSentence < 0) return 0;
           const seen = textStartOf(beat.id, boardSentence);
-          return voiceWaitMs({
-            now: performance.now(),
+          const now = performance.now();
+          const wait = voiceWaitMs({
+            now,
             cuedAt,
             // Writing already there before its cue (a board shown in full) counts from the cue.
             textStart: seen === null ? null : Math.max(seen, cuedAt),
             expectsText: onCanvasRef.current ? boardExpectsText(beat.id, boardSentence) : false,
             speed: rateRef.current,
           });
+          // While the pen is still writing what she has already said, this sentence's writing cannot start: waiting
+          // for it is waiting for the pen, and her voice never stops for seconds for the pen (owner, 2026-11-09) —
+          // a breath at most. Without this, a drawn board held her voice to the 4-second cap on 30 of the IELTS
+          // lecture's 98 sentences (2026-12-10).
+          if (wait > 0 && penRemainingMs() > 30) {
+            const left = PEN_BREATH_MS / rateRef.current - (now - cuedAt);
+            return left > 0 ? Math.min(wait, left) : 0;
+          }
+          return wait;
         },
         onSentenceVoiced: (sentenceIndex) => {
           if (sentenceIndex < bridge) return;
@@ -3915,6 +3925,7 @@ export function LessonPlayer({
                      map lists every planned board in order (placeholders for those still being made). */
                   keepUnsaidHidden={standardTransitionsEnabled}
                   plannedCount={standardTransitionsEnabled ? displayBeatCount : undefined}
+                  pictureMotion={standardTransitionsEnabled}
                   onOpenEarlier={(from) => {
                     lesson.pause("user");
                     setPeek(from);

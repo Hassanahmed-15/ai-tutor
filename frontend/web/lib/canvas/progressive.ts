@@ -3,6 +3,9 @@ import { canvasBlocksOn, writeBoardBlocks } from "./blocksWriter";
 import { timeCodeSteps } from "./codeSync";
 import { pythonListingFault } from "./codeCheck";
 import { choosePictures, pictureAgentOn } from "./pictureAgent";
+import { pictureMotionFor } from "./pictureMotion";
+import { boardDirectorOn, directBoards } from "./boardDirector";
+import { addIntroBoard, introBoardOn } from "./introBoard";
 import { withoutBannedWords } from "../teaching/styleCheck";
 import { prepareNarration } from "../narrationAudio";
 import { splitNarrationSentences } from "../narrationText";
@@ -14,7 +17,7 @@ import "server-only";
 import type { Beat } from "../lessonContent";
 import type { ProgressiveBeatPlan, ProgressiveLectureInput } from "../progressiveLectureTypes";
 import { chooseVisuals } from "./visualChoice";
-import { bounded, canvasBeat, canvasSentences, client, fallbackSpec, generateSpec, illustrate, jsonCall, PLAN_MODEL, plainRebuild, validatePlan, type Clock, type CoursePictureState } from "./generate";
+import { bounded, canvasBeat, canvasSentences, client, fallbackSpec, generateSpec, illustrate, jsonCall, PLAN_MODEL, plainRebuild, validatePlan, withBoardTemplate, type Clock, type CoursePictureState } from "./generate";
 import { withRefresherOnlyIfOffered } from "./plan";
 import { gradeRules, readingGrade } from "../studentCard";
 import { layoutPanel } from "./layout";
@@ -472,6 +475,28 @@ export async function planCanvasLecture(asked: ProgressiveLectureInput, knowledg
           costUsd += pictures.costUsd;
           plan = { ...plan, beats: pictures.beats };
           console.log(`[canvas] picture agent (${Math.round((Date.now() - startedAgent) / 1000)}s, $${pictures.costUsd.toFixed(4)}): ${pictures.log}`);
+        }
+        // HOW EACH WHOLE BOARD IS COMPOSED (lib/canvas/boardDirector.ts; owner, 2026-12-10): drawn as spoken, a picture
+        // drawn on, a full-screen opener, callouts, a key idea, a timeline, a big number or a quote — or as planned.
+        if (visualMode === "prompt" && !likeCourse && boardDirectorOn()) {
+          const startedDirector = Date.now();
+          const directed = await directBoards(openai, input.topic, plan.beats);
+          costUsd += directed.costUsd;
+          plan = { ...plan, beats: directed.beats };
+          console.log(`[canvas] board director (${Math.round((Date.now() - startedDirector) / 1000)}s, $${directed.costUsd.toFixed(4)}): ${directed.log}`);
+        }
+        // EVERY LECTURE OPENS ON AN INTRODUCTION (lib/canvas/introBoard.ts; owner, 2026-12-10): a typed lecture in the
+        // standard look gets a first board of its own — a picture filling the board, its title and a subtitle in her
+        // words — in front of the planned boards. The accessible looks keep their lectures as they are.
+        if (visualMode === "prompt" && input.mode === "standard" && introBoardOn()) {
+          const startedIntro = Date.now();
+          const intro = await addIntroBoard(openai, input.topic, plan.beats);
+          const added = intro.beats.length > plan.beats.length;
+          costUsd += intro.costUsd;
+          // The board after it never opens too (two openers in a row).
+          const beats = intro.beats.map((b, i) => (i === 1 && added && b.boardTemplate?.kind === "opener" ? { ...b, boardTemplate: undefined } : b));
+          plan = { ...plan, beats };
+          console.log(`[canvas] introduction (${Math.round((Date.now() - startedIntro) / 1000)}s, $${intro.costUsd.toFixed(4)}): ${intro.log}`);
         }
         // THE WORDING IS POLISHED (polishBoards below). A COURSE LESSON polishes only the boards it waits for
         // before it starts; each later board is polished when it is written, while earlier ones play
@@ -1054,6 +1079,19 @@ export async function writeCanvasBoard(args: {
   const pen = repairCues(spec, beat, onBoard);
   if (pen.moved || pen.dropped) log.push(`${beat.id}: pen cues — ${pen.moved} moved to what the sentence names, ${pen.dropped} dropped`);
   spec.cues = pen.cues;
+  // THE PICTURE'S MOMENTS ON THE FINAL SCRIPT (lib/canvas/pictureMotion.ts): the script is reworded and closed after
+  // the picture was made, so where each part is named is measured again here, on the words Aria will say.
+  if (spec.stage.kind === "illustration" && spec.stage.motion) {
+    const motion = pictureMotionFor(spec.stage, beat.script, spec.stage.motion.template, spec.stage.motion.why);
+    spec.stage = motion ? { ...spec.stage, motion } : { ...spec.stage, motion: undefined };
+  }
+  // THE BOARD'S TEMPLATE ON THE FINAL SCRIPT (lib/canvas/boardTemplates.ts): its words, dates, numbers and quote checked
+  // against what Aria will say, and each timed to where it is said.
+  if (beat.boardTemplate) {
+    const templated = withBoardTemplate(spec, beat, beat.script, log);
+    spec.template = templated.template;
+    if (templated.template) log.push(`${beat.id}: board template "${templated.template.kind}"`);
+  }
   // WHAT IS WRITTEN IS SAID (lib/canvas/spokenBoardCheck.ts; owner QA brief 2026-11-28: keep it at 90% or more). Logged only.
   if (!beat.overview && spec.stage.kind !== "exam") {
     try {

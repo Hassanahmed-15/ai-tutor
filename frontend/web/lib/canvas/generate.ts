@@ -19,6 +19,13 @@ import OpenAI from "openai";
 import type { Beat } from "../lessonContent";
 import { costFor } from "../modelPricing";
 import { ILLUSTRATION_STYLE_VERSION, illustrationImageModel, pictureSubject } from "../illustratedBoard";
+import { isPlainTextbookPicture, pictureMotionFor, pictureTemplatesOn, ruleTemplate } from "./pictureMotion";
+import { choosePictures, pictureAgentOn } from "./pictureAgent";
+import { boardDirectorOn, directBoards } from "./boardDirector";
+import { addIntroBoard, introBoardOn } from "./introBoard";
+import { DRAWABLE_STAGES, boardTemplatesOn, finalizeTemplate } from "./boardTemplates";
+import { inkCoverage, pictureInk } from "./pictureInk";
+import { splitNarrationSentences } from "../narrationText";
 import { checkVectorDiagram, textbookDiagram } from "./textbookDiagram";
 import { partNameKey, withMandatoryLabels } from "./labelPolicy";
 import { layoutPanel, takeLayoutDrops } from "./layout";
@@ -68,7 +75,7 @@ import { dropContradictingPoints } from "./graphCheck";
 import { auditBoardForRelease, figureDataIssues } from "./releaseAudit";
 import { applyReviewWording, BOARD_REVIEW_PROMPT, boardReviewRequest, clearWrongNotes, notesCalledWrong, parseBoardReview, wrongNoteKey, type BoardReview } from "./boardReview";
 import { deferRevealLeaks, teachingCycleIssues } from "./predict";
-import { alignToNarration, anchorNotes, unshownSentences } from "./narrationSync";
+import { alignToNarration, anchorNotes, releaseFirstSentence, unshownSentences } from "./narrationSync";
 import { coursePicture, coursePicturesOn, CoursePictureError } from "./coursePicture";
 import { withBoardWriting, withCoursePicture, type CourseBoardContext } from "./coursePicturePrompt";
 import { mathsPicture, MathsPictureError, mathsPicturesOn, withMathsPicture } from "./mathsPicture";
@@ -446,7 +453,11 @@ export async function generateSpec(openai: OpenAI, topic: string, plan: CanvasPl
       costUsd += (await spokenOnce).costUsd;
     }
     const spoken = await spokenOnce;
-    if (spoken.notes.length && target.stage.kind !== "exam") target.notes = anchorNotes(spoken.notes, beat.script);
+    if (spoken.notes.length && target.stage.kind !== "exam") {
+      target.notes = anchorNotes(spoken.notes, beat.script);
+      // The notes now fill the first sentence: a diagram item pulled onto it goes back to where it is said.
+      releaseFirstSentence(target, beat);
+    }
     // A note that only repeats a row of the working is the same answer twice (maths benchmark R6).
     if (target.stage.kind === "equation") {
       const eq = target.stage;
@@ -1257,6 +1268,75 @@ export { fallbackSpec, pictureRequestProblem };
 
 /* ── pictures ─────────────────────────────────────────────────────────────────────────────── */
 
+/**
+ * A PICTURE'S INK for the "drawn-on" board template (lib/canvas/pictureInk.ts): traced once from the picture and kept
+ * beside it (shared like the picture, or the student's own). A picture with no clear outlines (ink everywhere) gets
+ * none, and the board is then drawn as it is.
+ */
+async function inkFor(userId: string, name: string, share: boolean, display: Buffer, beatId: string, log: string[]): Promise<string | undefined> {
+  const inkName = `${name}-ink`;
+  try {
+    if (share && (await loadSharedCanvasImage(inkName))) return `/api/canvas-lecture/image/${inkName}`;
+    const ink = await pictureInk(display);
+    const covered = await inkCoverage(ink);
+    if (covered > 0.32) {
+      log.push(`${beatId}: picture ink too dense (${Math.round(covered * 100)}%) — drawn-on not used`);
+      return undefined;
+    }
+    if (share) await saveSharedCanvasImage(inkName, ink);
+    else await saveCanvasImage(userId, inkName, ink);
+    log.push(`${beatId}: picture ink traced (${Math.round(covered * 100)}% inked)`);
+    return `/api/canvas-lecture/image/${inkName}`;
+  } catch (error) {
+    log.push(`${beatId}: picture ink failed — ${(error as Error).message.slice(0, 80)}`);
+    return undefined;
+  }
+}
+
+/**
+ * THE BOARD'S TEMPLATE, checked and timed on `script` (lib/canvas/boardTemplates.ts): every word, date, number and
+ * quote it shows must be in what Aria says, or the board is drawn as its stage draws it. Called once the board is
+ * written, and again on the final script by the lecture worker (the script is reworded after the board is made).
+ */
+export function withBoardTemplate(spec: CanvasBoardSpec, beat: CanvasPlanBeat, script: string, log: string[]): CanvasBoardSpec {
+  const { template: _old, ...base } = spec;
+  void _old;
+  if (!boardTemplatesOn() || !beat.boardTemplate || beat.course) return base;
+  const marksOf = () => layoutPanel(base).marks as unknown as Parameters<typeof finalizeTemplate>[0]["marks"];
+  const result = finalizeTemplate({ choice: beat.boardTemplate, script, spec: base, marks: beat.boardTemplate.kind === "drawn" ? marksOf() : undefined });
+  if ("reason" in result) {
+    // The board changed after the choice (its picture refused or rebuilt as a diagram, its words not as planned): a
+    // board the pen can draw is drawn as spoken rather than left as it is (browser test, 2026-12-10: three callouts lost
+    // their pictures and fell back to plain boards).
+    if (beat.boardTemplate.kind !== "drawn" && DRAWABLE_STAGES.has(base.stage.kind)) {
+      const drawn = finalizeTemplate({ choice: { kind: "drawn", why: `in place of ${beat.boardTemplate.kind}` }, script, spec: base, marks: marksOf() });
+      if ("template" in drawn) {
+        log.push(`${beat.id}: board template "${beat.boardTemplate.kind}" not used — ${result.reason}; drawn as spoken instead`);
+        return { ...base, template: drawn.template };
+      }
+    }
+    log.push(`${beat.id}: board template "${beat.boardTemplate.kind}" not used — ${result.reason}`);
+    return base;
+  }
+  return { ...base, template: result.template };
+}
+
+/**
+ * THE PICTURE MOVES WITH THE NARRATION (owner, 2026-12-09; lib/canvas/pictureMotion.ts): a typed lecture's textbook
+ * picture gets the template the picture agent chose (or the board's own best fit) and its moments, timed to where
+ * Aria names each part. Played only in the standard lecture (components/canvas/LessonCanvas.tsx pictureMotion).
+ */
+function withPictureMotion(spec: CanvasBoardSpec, beat: CanvasPlanBeat, log: string[]): CanvasBoardSpec {
+  if (!pictureTemplatesOn() || beat.course || spec.stage.kind !== "illustration" || !isPlainTextbookPicture(spec)) return spec;
+  const stage = spec.stage;
+  const template = beat.pictureTemplate ?? ruleTemplate(stage.parts, splitNarrationSentences(beat.script ?? ""));
+  const motion = pictureMotionFor(stage, beat.script ?? "", template, beat.pictureTemplateWhy);
+  if (!motion) return spec;
+  const boxed = stage.parts.filter((p) => p.box).length;
+  log.push(`${beat.id}: picture motion "${template}"${beat.pictureTemplate ? "" : " (by rule)"} — ${motion.keyframes.length} moment(s), ${boxed}/${stage.parts.length} part(s) boxed`);
+  return { ...spec, stage: { ...stage, motion } };
+}
+
 export function sharedIllustrationName(subject: string, parts: string[]): string {
   const signature = JSON.stringify({ model: illustrationImageModel(), style: ILLUSTRATION_STYLE_VERSION, subject: subject.trim().toLowerCase(), parts: parts.map((part) => part.trim().toLowerCase()).sort() });
   return `asset-${createHash("sha256").update(signature).digest("hex").slice(0, 32)}`;
@@ -1510,19 +1590,21 @@ export async function illustrate(openai: OpenAI, userId: string, lectureId: stri
     const parts = stage.parts
       .map((p) => {
         const at = byName.get(partNameKey(p.name));
-        return at ? { ...p, x: Math.round(at.x * 1000) / 1000, y: Math.round(at.y * 1000) / 1000 } : null;
+        return at ? { ...p, x: Math.round(at.x * 1000) / 1000, y: Math.round(at.y * 1000) / 1000, ...(at.box ? { box: at.box } : {}) } : null;
       })
       .filter((p): p is NonNullable<typeof p> => Boolean(p));
     const kept = new Set(parts.map((p) => p.id));
     log.push(`${beat.id}: textbook diagram ${Math.round((Date.now() - started) / 1000)}s — ${diagram.log}`);
+    const inkSrc = beat.boardTemplate?.kind === "drawn-on" ? await inkFor(userId, share ? diagram.key : own, share, diagram.display, beat.id, log) : undefined;
     const pictured: CanvasBoardSpec = {
       ...spec,
-      stage: { ...stage, parts, labels: stage.labels.filter((l) => kept.has(l)), src: `/api/canvas-lecture/image/${share ? diagram.key : own}`, paper: diagram.paper },
+      stage: { ...stage, parts, labels: stage.labels.filter((l) => kept.has(l)), src: `/api/canvas-lecture/image/${share ? diagram.key : own}`, paper: diagram.paper, ...(inkSrc ? { inkSrc } : {}) },
       cues: spec.cues.filter((c) => !c.target || !stage.parts.some((p) => p.id === c.target) || kept.has(c.target)),
     };
     // Labels are chosen again from the parts actually found on the picture (lib/canvas/labelPolicy.ts):
     // a part the picture lost can no longer hold a narration-named label another found part could take.
-    return { spec: withMandatoryLabels(pictured, beat), costUsd };
+    const labelled = withMandatoryLabels(pictured, beat);
+    return { spec: withPictureMotion(labelled, beat, log), costUsd };
   } catch (error) {
     log.push(`${beat.id}: picture failed — ${(error as Error).message}`);
     // No diagram passed: never a wrong picture. The board writer rebuilds it as a plain board when
@@ -1624,9 +1706,33 @@ export async function generateCanvasLecture(topic: string, userId: string, onPro
     plan = valid && withRefresherOnlyIfOffered(valid, false);
   }
   if (!plan) throw new Error("the lesson plan could not be made");
+  const plannedStages = new Map(plan.beats.map((b) => [b.id, b.stage]));
   const visualPolicy = applyLessonVisualPolicy(plan.beats, { mode: "prompt", findAsset: findLibraryFigure, topic });
   plan = { ...plan, beats: visualPolicy.beats };
   if (visualPolicy.audit.changes.length) log.push(`visual policy: ${visualPolicy.audit.changes.join(" | ")}`);
+  // The lab makes a typed lecture: its pictures, and how each moves, are chosen by the picture agent as in the
+  // lecture worker (lib/canvas/progressive.ts).
+  if (pictureAgentOn()) {
+    const pictures = await choosePictures(openai, topic, plan.beats, plannedStages);
+    costUsd += pictures.costUsd;
+    plan = { ...plan, beats: pictures.beats };
+    log.push(`picture agent: ${pictures.log}`);
+  }
+  // How each whole board is composed (lib/canvas/boardDirector.ts), as in the lecture worker.
+  if (boardDirectorOn()) {
+    const directed = await directBoards(openai, topic, plan.beats);
+    costUsd += directed.costUsd;
+    plan = { ...plan, beats: directed.beats };
+    log.push(`board director: ${directed.log}`);
+  }
+  // Every lecture opens on its introduction (lib/canvas/introBoard.ts), as in the lecture worker.
+  if (introBoardOn()) {
+    const intro = await addIntroBoard(openai, topic, plan.beats);
+    const added = intro.beats.length > plan.beats.length;
+    costUsd += intro.costUsd;
+    plan = { ...plan, beats: intro.beats.map((b, i) => (i === 1 && added && b.boardTemplate?.kind === "opener" ? { ...b, boardTemplate: undefined } : b)) };
+    log.push(`introduction: ${intro.log}`);
+  }
   log.push(`plan: ${plan.beats.map((b) => `${b.id}=${b.stage}${b.inside ? `(inside ${b.inside.beat}.${b.inside.object})` : ""}${b.interaction ? `[${b.interaction}]` : ""}`).join(" ")} in ${Math.round((Date.now() - started) / 1000)}s`);
   onProgress({ step: "boards", detail: `${plan.beats.length} boards: ${plan.beats.map((b) => b.title).join(" · ")}` });
 
@@ -1641,6 +1747,7 @@ export async function generateCanvasLecture(topic: string, userId: string, onPro
     onProgress({ step: "board", detail: `Board ${++done}/${planBeats.length}: ${beat.title}` });
     const pictured = await illustrate(openai, userId, lectureId, beat, made.spec, log, clock, plainRebuild(openai, topic, planBeats, beat, clock));
     costUsd += pictured.costUsd;
+    pictured.spec = withBoardTemplate(pictured.spec, beat, beat.script ?? "", log);
     if (made.spec.stage.kind === "illustration") onProgress({ step: "picture", detail: `Illustrated: ${beat.title}` });
     return pictured.spec;
   });

@@ -28,7 +28,8 @@ import type { FigureDrawing } from "../figures/types";
 import { compileDiagram } from "../diagrams/render";
 import { sequenceGeometry, type SequenceGeometry } from "./sequence";
 import { ganttGeometry, mappingGeometry, memoryGeometry, statesGeometry, type GanttGeometry, type MappingGeometry, type MemoryGeometry, type StatesGeometry } from "./osDiagrams";
-import { PANEL_H, PANEL_W, type AtomMapStage, type Becomes, type CanvasBoardSpec, type CanvasIcon, type CodeStage, type DsKind, type DsOp, type DsStart, type CompareStage, type DiagramStage, type EquationStage, type ExamStage, type FigureStage, type FlowNode, type FlowStage, type GraphStage, type IllustrationStage, type LabDrawing, type MoleculeStage, type SceneStage, type SketchItem, type SketchShape as SketchShapeT, type SketchStage, type StructureStage } from "./types";
+import { coverBox } from "./boardTemplates";
+import { PANEL_H, PANEL_W, type BoardTemplate, type AtomMapStage, type Becomes, type CanvasBoardSpec, type CanvasIcon, type CodeStage, type DsKind, type DsOp, type DsStart, type CompareStage, type DiagramStage, type EquationStage, type ExamStage, type FigureStage, type FlowNode, type FlowStage, type GraphStage, type IllustrationStage, type LabDrawing, type MoleculeStage, type SceneStage, type SketchItem, type SketchShape as SketchShapeT, type SketchStage, type StructureStage } from "./types";
 
 export type Rect = { x: number; y: number; w: number; h: number };
 export type Pt = { x: number; y: number };
@@ -75,7 +76,9 @@ export type Mark =
   | { type: "os-states"; id: string; rect: Rect; geometry: StatesGeometry; s: number }
   | { type: "os-memory"; id: string; rect: Rect; geometry: MemoryGeometry; s: number }
   | { type: "os-gantt"; id: string; rect: Rect; geometry: GanttGeometry; s: number }
-  | { type: "os-mapping"; id: string; rect: Rect; geometry: MappingGeometry; s: number };
+  | { type: "os-mapping"; id: string; rect: Rect; geometry: MappingGeometry; s: number }
+  /** A slate board template (key idea, timeline, big number, quote: lib/canvas/boardTemplates.ts) filling the board. */
+  | { type: "template"; id: string; rect: Rect; template: BoardTemplate; s: number };
 
 export type PanelLayout = {
   marks: Mark[];
@@ -678,7 +681,51 @@ export function layoutPanel(given: CanvasBoardSpec): PanelLayout {
     marks.push({ type: "blocks", id: "blocks", rect, blocks: withoutDrawnTables(spec.blocks!, spec.stage), s: 0 });
     add("blocks", rect, 0);
   }
+  if (given.template) applyBoardTemplate(given.template, spec, marks, targets);
   return { marks, targets, stage };
+}
+
+/**
+ * A BOARD TEMPLATE'S COMPOSITION (lib/canvas/boardTemplates.ts; owner 2026-12-10). A full-screen picture (opener,
+ * callouts) fills the board edge to edge — its notes, callouts and heading give way to the template's own title and
+ * cards, and its parts are placed on the cropped picture. A slate template (key idea, timeline, big number, quote) is
+ * the whole board: one "template" mark (the timeline keeps the board's heading). Drawn and drawn-on keep the board's
+ * layout: only when things appear changes.
+ */
+function applyBoardTemplate(t: BoardTemplate, spec: CanvasBoardSpec, marks: Mark[], targets: PanelLayout["targets"]) {
+  const full: Rect = { x: 0, y: 0, w: PANEL_W, h: PANEL_H };
+  if ((t.kind === "opener" || t.kind === "callouts") && spec.stage.kind === "illustration") {
+    const stage = spec.stage;
+    const pic = marks.find((m): m is Extract<Mark, { type: "picture" }> => m.type === "picture");
+    if (!pic) return;
+    pic.rect = full;
+    for (let i = marks.length - 1; i >= 0; i--) {
+      const m = marks[i];
+      if (m.type === "note" || m.type === "callout" || m.type === "partLink" || m.type === "heading") marks.splice(i, 1);
+    }
+    const img = coverBox(full);
+    for (const m of marks) {
+      if (m.type !== "part") continue;
+      const part = stage.parts.find((p) => p.id === m.id);
+      if (!part || !Number.isFinite(part.x) || !Number.isFinite(part.y)) continue;
+      m.cx = img.x + part.x! * img.w;
+      m.cy = img.y + part.y! * img.h;
+      m.label = undefined;
+      targets[m.id] = { x: m.cx - 34, y: m.cy - 34, w: 68, h: 68, s: m.s };
+    }
+    targets.picture = { ...full, s: targets.picture?.s ?? 0 };
+    for (const k of Object.keys(targets)) if (k.endsWith("-label") || /^n\d|^note/.test(k)) delete targets[k];
+    return;
+  }
+  if (t.kind === "key-idea" || t.kind === "timeline" || t.kind === "big-number" || t.kind === "quote") {
+    const heading = marks.find((m) => m.type === "heading");
+    marks.length = 0;
+    if (t.kind === "timeline" && heading) marks.push(heading);
+    marks.push({ type: "template", id: "template", rect: full, template: t, s: 0 });
+    for (const k of Object.keys(targets)) if (k !== "heading") delete targets[k];
+    if (t.kind !== "timeline") delete targets.heading;
+    targets.template = { ...full, s: 0 };
+  }
 }
 
 function layoutMolecules(st: MoleculeStage, area: Rect, marks: Mark[], add: Add) {
@@ -2727,7 +2774,10 @@ export function placePanels(panels: Array<{ key: string; inside?: { beat: string
     const parent = panel.inside ? out[panel.inside.beat] : undefined;
     const parentLayout = panel.inside ? panels.find((p) => p.key === panel.inside!.beat)?.layout : undefined;
     const target = parentLayout?.targets[panel.inside?.id ?? ""];
-    if (parent && target) {
+    // Never inside a whole-board template (a full-screen picture, a key idea…): the camera's zoom into one of its parts
+    // left a giant copy of that board behind the next one (browser test, 2026-12-10). The next board goes beside it.
+    const wholeBoard = parentLayout?.marks.some((m) => m.type === "template" || (m.type === "picture" && m.rect.w >= PANEL_W && m.rect.h >= PANEL_H));
+    if (parent && target && !wholeBoard) {
       // Grow a small target (a point on a picture) into a region, then fit the panel in it.
       const region = {
         x: target.x + target.w / 2 - Math.max(target.w, 150) / 2,

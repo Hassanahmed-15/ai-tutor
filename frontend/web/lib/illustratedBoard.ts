@@ -9,6 +9,7 @@ import type { AnimationTiming } from "./reactAnimationGen";
 import { INK_COLS, INK_ROWS, composeIllustratedBoard, type BoardNote, type LocatedPart } from "./anim/illustratedLayout";
 import { chooseFocus, lectureState, rememberPictures, withPlanLock, type BoardPictureMemory, type LecturePicture } from "./lecturePictures";
 import { partNameKey } from "./canvas/labelPolicy";
+import { isOpenRouterModel, openrouterImage } from "./openrouter";
 
 /**
  * ILLUSTRATED BOARDS, the server half: plan → picture → store → locate → compose.
@@ -27,10 +28,20 @@ import { partNameKey } from "./canvas/labelPolicy";
 
 const PLAN_MODEL = process.env.ILLUSTRATION_PLAN_MODEL ?? "gpt-5.6-luna";
 const LOCATE_MODEL = process.env.ILLUSTRATION_LOCATE_MODEL ?? "gpt-5.6-luna";
-// A typed lecture's pictures (owner, 2026-11-26: gpt-image-2, the model courses use; ILLUSTRATION_IMAGE_MODEL overrides).
-const IMAGE_MODEL = process.env.ILLUSTRATION_IMAGE_MODEL ?? "gpt-image-2";
+// A typed lecture's pictures. Owner, 2026-12-09: MAI-Image-2.7 Flash through OpenRouter (~$0.009 a picture; a clean,
+// accurate heart in the lab). Gemini Nano Banana 2 Lite was tried first the same day and wrote labels into 3 of its 4
+// lecture pictures. Before that: gpt-image-2 (2026-11-26).
+// ILLUSTRATION_IMAGE_MODEL overrides: an OpenRouter id ("provider/model") goes to OpenRouter, any other to OpenAI.
+// Without an OpenRouter key (a deploy that has not been given one) the pictures are drawn by gpt-image-2, as before.
+const IMAGE_MODEL = process.env.ILLUSTRATION_IMAGE_MODEL ?? (process.env.OPENROUTER_API_KEY ? "microsoft/mai-image-2.7-flash" : "gpt-image-2");
+/**
+ * The redraw when the first picture had words in it (owner, 2026-12-09: "redraw with gpt-image-2 when the first attempt
+ * has text"): a model that keeps to "no text". Any other fault is redrawn by the first model, told what to correct.
+ */
+const TEXT_REDRAW_MODEL = process.env.ILLUSTRATION_TEXT_REDRAW_MODEL ?? "gpt-image-2";
 export const ILLUSTRATION_STYLE_VERSION = "clean-textbook-v2";
 export function illustrationImageModel(): string { return IMAGE_MODEL; }
+export function textRedrawModel(): string { return TEXT_REDRAW_MODEL; }
 const STORE_W = 1200;
 const STORE_H = 800;
 
@@ -229,15 +240,24 @@ function outputCostFallback(model: string): number {
   return 0.063;
 }
 
-export async function drawIllustration(client: OpenAI, subject: string): Promise<{ jpeg: Buffer; display: Buffer; paper: string; costUsd: number }> {
-  const res = await client.images.generate({ model: IMAGE_MODEL, prompt: `Scientific textbook diagram of ${subject} ${STYLE}`, size: "1536x1024", quality: "medium" });
+/** `model`: which image model draws it (default the typed lecture's own; the text redraw passes gpt-image-2). */
+export async function drawIllustration(client: OpenAI, subject: string, model: string = IMAGE_MODEL): Promise<{ jpeg: Buffer; display: Buffer; paper: string; costUsd: number; model: string }> {
+  if (isOpenRouterModel(model)) {
+    // 3:2, like gpt-image-2's 1536x1024 (MAI draws 1152x768). Its real cost comes back with it.
+    // Leading with the no-text rule and calling it an unlabelled illustration: Gemini wrote labels into anything
+    // called a "diagram" (2026-12-09). The words the picture must not carry are the app's.
+    const pic = await openrouterImage(model, `A picture with NO TEXT AT ALL — no labels, letters, words, numbers, symbols, arrows with words, or captions anywhere; the app writes every label itself afterwards. A clean, unlabelled scientific textbook illustration of ${subject} ${STYLE}`, /gemini-3\.1-flash-lite-image|nano-banana/.test(model) ? { resolution: "1K" } : {});
+    const picture = await prepareIllustration(pic.bytes);
+    return { ...picture, costUsd: pic.costUsd ?? priceFor(model).output * 1120 / 1_000_000, model };
+  }
+  const res = await client.images.generate({ model, prompt: `Scientific textbook diagram of ${subject} ${STYLE}`, size: "1536x1024", quality: "medium" });
   const b64 = res.data?.[0]?.b64_json;
   if (!b64) throw new Error("the image model returned no picture");
   const picture = await prepareIllustration(Buffer.from(b64, "base64"));
   const usage = res.usage as { input_tokens?: number; output_tokens?: number } | undefined;
-  const price = priceFor(IMAGE_MODEL);
-  const costUsd = usage ? ((usage.input_tokens ?? 0) * price.input + (usage.output_tokens ?? 0) * price.output) / 1_000_000 : outputCostFallback(IMAGE_MODEL);
-  return { ...picture, costUsd };
+  const price = priceFor(model);
+  const costUsd = usage ? ((usage.input_tokens ?? 0) * price.input + (usage.output_tokens ?? 0) * price.output) / 1_000_000 : outputCostFallback(model);
+  return { ...picture, costUsd, model };
 }
 
 /**

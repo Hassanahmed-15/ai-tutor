@@ -80,3 +80,6 @@ public/dev-snapshots/
 
 # phone capture files while developing (lib/capture/store.ts)
 /.capture-cache/
+
+# Visual-templates lab runs (pictures + plans), local only
+/.lab-cache/
