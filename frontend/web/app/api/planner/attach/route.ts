@@ -76,7 +76,8 @@ async function parseForm(form: FormData, limits: Limits): Promise<Parsed> {
   if (lower.endsWith(".pdf")) {
     const fd = new FormData();
     fd.append("file", first);
-    return fromResponse(await parsePdfForm(fd, { limits }), "pdf", first.name);
+    // A teacher's PDF (teacher limits): its diagram-only slides are read and described too (lib/parsePdf.ts).
+    return fromResponse(await parsePdfForm(fd, { limits, describeDiagramPages: limits.MAX_PAGES > DOCUMENT_LIMITS.MAX_PAGES }), "pdf", first.name);
   }
   if (lower.endsWith(".pptx")) {
     const fd = new FormData();

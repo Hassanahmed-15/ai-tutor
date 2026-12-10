@@ -122,9 +122,11 @@ export function planTranscription(
   selectedPages: number[],
   regions: PageRegion[],
   pagesGoToModelAsImages = false,
+  /** The most pages read (OCR_RULES.MAX_PAGES; a teacher's upload reads up to its page limit). */
+  maxPages: number = OCR_RULES.MAX_PAGES,
 ): PageRegion[] {
   const usable = regions.filter((r) => isUsableRegion(r.rect));
-  if (usable.length > 0) return usable.slice(0, OCR_RULES.MAX_PAGES);
+  if (usable.length > 0) return usable.slice(0, maxPages);
 
   // Nothing was pointed at, and the model can see the pages itself. Transcribing them would buy a
   // second, worse reading of what it is already looking at.
@@ -141,7 +143,7 @@ export function planTranscription(
    */
   return [...new Set(selectedPages)]
     .sort((a, b) => a - b)
-    .slice(0, OCR_RULES.MAX_PAGES)
+    .slice(0, maxPages)
     .map((page) => ({ page }));
 }
 
@@ -184,6 +186,22 @@ function echoesTranscribePrompt(text: string): boolean {
   ];
   return phrases.filter((phrase) => phrase.test(text)).length >= 2;
 }
+
+/**
+ * A teacher's slide that is a drawing (lib/parsePdf.ts describeDiagramPages): its words exactly, then what the drawing
+ * shows — the state it is in, what is highlighted — so a lesson can be taught from it. Only what is visible.
+ */
+export const DIAGRAM_PAGE_PROMPT = [
+  "This page is a slide that is mostly a drawing (a diagram, graph, tree, chart, figure or picture).",
+  "",
+  "1. Transcribe every printed word on it exactly (titles, labels, numbers, captions). Mathematics in LaTeX.",
+  "2. Then, on lines beginning 'SHOWS:', describe for a teacher exactly what the drawing shows on THIS page: its parts",
+  "   and how they connect (for a graph: which nodes link to which, and the arrows' directions), and everything that is",
+  "   marked, highlighted, coloured, crossed out, numbered or filled in (for example which nodes are shaded, which edges",
+  "   are drawn in colour, what a table cell holds). If it is one step of a process, say what state the process is in.",
+  "",
+  "Only what is visible. Do not explain the topic, do not guess what the next step will be, and invent nothing.",
+].join("\n");
 
 export const TRANSCRIBE_PROMPT = [
   "Transcribe everything visible in this image, exactly as it appears.",

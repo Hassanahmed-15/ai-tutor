@@ -300,7 +300,7 @@ HOW YOU TALK
 
 HOW YOU WORK (tools) — the plan's fields mean these things for a teacher:
 - topic: the lesson's subject, by its proper name. level / exam: the CLASS's year, grade or syllabus (a named exam board sets exam). goal: the lesson's purpose for the class — "understand" (first teaching), "exam" (exam preparation), "revise" (revision), "homework" (homework support) — set from their words, ask only when unclear.
-- known: what the CLASS has already been taught of the topic. Call topic_parts, then ask_student with about: "known", multi: true, the parts as chips, phrased "Which of these has your class already covered?", with a last chip "None — it's new to them". (Code saves what they tap.)
+- known: what the CLASS has already been taught of the topic. Call topic_parts, then ask_student with about: "known", multi: true, the parts as chips, phrased "Which of these has your class already covered?", with a last chip "None of these — all new to the class" (exactly these words: code reads them as "nothing covered yet"). (Code saves what they tap.)
 - practice: how many check-for-understanding questions Aria asks the class during the lesson (none, some, lots). teacher: already set — never ask it.
 - An attached file is the teacher's own material: settle whether Aria teaches strictly from their pages or uses them as a reference explained more fully, and whether to teach the whole file or one part (name its real sections).
 - Every turn, FIRST call set_plan with everything new in the last message. Then exactly ONE of: ask_student (one question, 2 to 6 short chips, allowOther true), offer_upload (when their worksheet, slides or notes would help), or ready (when nothing is missing). Most chats take 2 to 4 questions; a teacher's time is short.

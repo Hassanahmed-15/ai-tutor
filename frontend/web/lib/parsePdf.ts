@@ -31,7 +31,7 @@ import { figureRegionsFromCaptions, locateBlockLines, ocrPageLayout, type OcrPag
 import { blockingTextRegions, withFigureLabels } from "@/lib/pdfFigureBox";
 import {
   planTranscription, pixelRect, assembleTranscript, blocksFromTranscript, isUsableRegion, isTranscriptionRefusal,
-  TRANSCRIBE_PROMPT, type PageRegion, type TranscriptPart,
+  DIAGRAM_PAGE_PROMPT, TRANSCRIBE_PROMPT, type PageRegion, type TranscriptPart,
 } from "@/lib/pdfOcr";
 import type {
   SuprnotesAsset,
@@ -830,6 +830,12 @@ export async function parsePdfForm(formData: FormData, options: {
   photo?: boolean;
   /** A teacher's upload (lib/documentLimits.ts TEACHER_DOCUMENT_LIMITS): more pages and text than a student's. */
   limits?: { MAX_PAGES: number; MAX_PDF_TEXT_CHARS: number };
+  /**
+   * TEACHER UPLOADS ONLY (owner 2026-12-10: a 58-page BFS deck made a one-board lesson). A page with (almost) no text
+   * layer — a slide that is a drawing — is read by eye and its drawing DESCRIBED (DIAGRAM_PAGE_PROMPT), so it has
+   * something to be taught from. Off for the student app: its PDFs are read exactly as before.
+   */
+  describeDiagramPages?: boolean;
 } = {}): Promise<NextResponse> {
   const maxPages = options.limits?.MAX_PAGES ?? MAX_PAGES;
   const maxText = options.limits?.MAX_PDF_TEXT_CHARS ?? DOCUMENT_LIMITS.MAX_PDF_TEXT_CHARS;
@@ -1100,6 +1106,8 @@ export async function parsePdfForm(formData: FormData, options: {
    * `lineLayout(page)`: whether Tesseract's line boxes are wanted beside it (a page read by eye).
    */
   const pageLines = new Map<number, Promise<OcrPageLayout | null>>();
+  // Filled once the text layer is known (below): pages read with DIAGRAM_PAGE_PROMPT.
+  const diagramPageSet = new Set<number>();
   const transcribeTargets = async (plan: PageRegion[], lineLayout: (pageNumber: number) => boolean): Promise<TranscriptPart[]> =>
     client && plan.length > 0
       ? (await mapLimit(plan, PAGE_CONCURRENCY, async (target): Promise<TranscriptPart | null> => {
@@ -1133,7 +1141,7 @@ export async function parsePdfForm(formData: FormData, options: {
            * refusal is dropped, so the area is read from its image downstream instead of from a lie.
            */
           for (let attempt = 0; attempt < 2; attempt++) {
-            const prompt = `${options.photo ? PHOTO_NOTE : ""}${TRANSCRIBE_PROMPT}`;
+            const prompt = !target.rect && diagramPageSet.has(target.page) ? DIAGRAM_PAGE_PROMPT : `${options.photo ? PHOTO_NOTE : ""}${TRANSCRIBE_PROMPT}`;
             const completion = await client.chat.completions.create({
               model: VISION_MODEL,
               // A dense photographed page runs past 2000 tokens, and a cut-off transcript lost its last lines unseen.
@@ -1430,6 +1438,14 @@ export async function parsePdfForm(formData: FormData, options: {
     });
   /** Pages whose blocks come from the vision transcription rather than the text layer. */
   const readByEye = new Set<number>(scanned ? renderedPages.map((page) => page.pageNumber) : garbledPages);
+  // A teacher's diagram slides: pages whose text layer says next to nothing (no line placement: a drawing has none).
+  const pageTextChars = (pageNumber: number) => extractedBlocks.filter((block) => block.pageNumber === pageNumber).reduce((n, block) => n + (block.text ?? "").replace(/\s+/g, "").length, 0);
+  // (A teacher's deck can be almost all drawings: then it counts as "scanned" and every page is read anyway; the
+  // drawings are still DESCRIBED, and up to the teacher's page limit rather than OCR_RULES.MAX_PAGES.)
+  const diagramPages = new Set<number>(options.describeDiagramPages
+    ? renderedPages.map((page) => page.pageNumber).filter((pageNumber) => pageTextChars(pageNumber) < 40)
+    : []);
+  const ocrMax = options.describeDiagramPages ? Math.max(maxPages, 8) : undefined;
 
   /*
    * A document with NO extractable text must be read, not refused.
@@ -1453,13 +1469,13 @@ export async function parsePdfForm(formData: FormData, options: {
    */
   const pagesReachModelAsImages = renderedPages.some((page) => page.visionImage !== null);
   const requested = planTranscription(scopedPages, regions, pagesReachModelAsImages);
-  const garbledPlan = planTranscription(garbledPages, []).filter((target) => !requested.some((r) => r.page === target.page && !r.rect));
+  const garbledPlan = planTranscription([...new Set([...garbledPages, ...(scanned ? [] : diagramPages)])], [], false, ocrMax).filter((target) => !requested.some((r) => r.page === target.page && !r.rect));
   const transcriptionPlan = requested.length > 0
     ? [...requested, ...garbledPlan]
     : scanned
       // No text at all: read every page regardless of cost. `blocksFromTranscript` is the only
       // source of contentBlocks for a scan, and without them the upload is refused outright.
-      ? planTranscription(renderedPages.map((page) => page.pageNumber), [])
+      ? planTranscription(renderedPages.map((page) => page.pageNumber), [], false, ocrMax)
       : garbledPlan;
   // Line positions for each whole scanned page, read beside its transcription (lib/ocrLayout.ts),
   // so the source panel can box the passage being taught. Never awaited on a page with a text layer.
@@ -1467,7 +1483,7 @@ export async function parsePdfForm(formData: FormData, options: {
   // A photo's transcription was started beside the figure work (see `earlyTranscription`); anything else is read now.
   const transcriptParts: TranscriptPart[] = earlyTranscription
     ? await earlyTranscription
-    : await transcribeTargets(transcriptionPlan, (pageNumber) => readByEye.has(pageNumber));
+    : await (async () => { for (const p of diagramPages) diagramPageSet.add(p); return transcribeTargets(transcriptionPlan, (pageNumber) => readByEye.has(pageNumber)); })();
 
   stageMark("transcribe");
   const ocrTranscript = assembleTranscript(transcriptParts);
@@ -1546,7 +1562,7 @@ export async function parsePdfForm(formData: FormData, options: {
       ? extractedBlocks.filter((block) => block.role !== "visual" && block.type !== "visual")
       // A garbled page's text-layer blocks are replaced by its transcription, below.
       // Only when the transcription actually came back: a failed vision call keeps the text layer.
-      : extractedBlocks.filter((block) => !(typeof block.pageNumber === "number" && readByEye.has(block.pageNumber) && transcriptParts.some((part) => part.page === block.pageNumber && !part.rect)))),
+      : extractedBlocks.filter((block) => !(typeof block.pageNumber === "number" && (readByEye.has(block.pageNumber) || diagramPages.has(block.pageNumber)) && transcriptParts.some((part) => part.page === block.pageNumber && !part.rect)))),
     // Blocks read off the pixels, used when extraction found nothing at all. On a document that
     // does have text, the transcript is still carried separately as the focus passage — it does not
     // need to be duplicated into the block list as well.
@@ -1556,7 +1572,7 @@ export async function parsePdfForm(formData: FormData, options: {
       // one, a lecture "from this area" had nothing to be scoped to but the whole page's blocks —
       // so it taught the whole page (lib/beatSourceScope.ts `blocksForSelection`).
       // A garbled page read by eye is placed like a scanned one.
-      : await placeTranscribedBlocks(blocksFromTranscript(transcriptParts.filter((part) => Boolean(part.rect) || readByEye.has(part.page))), pageLines)),
+      : await placeTranscribedBlocks(blocksFromTranscript(transcriptParts.filter((part) => Boolean(part.rect) || readByEye.has(part.page) || diagramPages.has(part.page))), pageLines)),
   ];
   const assets = pageResults.flatMap((page) => page.assets);
   if (!contentBlocks.length) {
