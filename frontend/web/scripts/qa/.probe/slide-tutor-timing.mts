@@ -15,6 +15,7 @@ const p = await ctx.newPage();
 await p.addInitScript(`try{localStorage.setItem("aria.theme","dark");localStorage.setItem("aria.avatarShown","on")}catch(e){}`);
 await p.goto(`http://localhost:3000/teach/lesson/${id}`, { timeout: 180_000 });
 await p.locator("[data-studio-preview]").click({ timeout: 120_000 });
+if (process.env.START) { await p.waitForTimeout(2000); await p.locator(`[data-studio-board="${Number(process.env.START) - 1}"] button`).first().click(); }
 const t0 = Date.now();
 let last = "";
 while (Date.now() - t0 < secs * 1000) {

@@ -19,8 +19,10 @@ p.on("pageerror", (e) => errs.push(e.message.slice(0, 160)));
 await p.addInitScript(`try{localStorage.setItem("aria.theme","dark")}catch(e){}`);
 await p.goto(`http://localhost:3000/teach/lesson/${id}`, { timeout: 180_000 });
 await p.locator("[data-studio-preview]").click({ timeout: 120_000 });
+// START=k: play from slide k (the studio's board list).
+if (process.env.START) { await p.waitForTimeout(2000); await p.locator(`[data-studio-board="${Number(process.env.START) - 1}"] button`).first().click(); }
 const t0 = Date.now();
-for (const at of (process.argv[3] ? [2, 40] : [2, 6, 11, 17, 24, 32])) {
+for (const at of (process.argv[3] ? [2, 40] : process.env.START ? [1, 4, 9] : [2, 6, 11, 17, 24, 32])) {
   await p.waitForTimeout(Math.max(0, at * 1000 - (Date.now() - t0)));
   const info = await p.evaluate(() => [...document.querySelectorAll("[data-slide-reveal]")].map((g) => {
     const mask = g.querySelector("mask");

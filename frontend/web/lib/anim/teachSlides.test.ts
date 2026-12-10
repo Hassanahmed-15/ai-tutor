@@ -101,3 +101,39 @@ test("the slides chat: plans made safe; taken-out slides follow inserts and move
   assert.equal(r.templateSlide([{ lines }, { lines: [] }, { lines }], 1), 2, "not the title slide, though it is nearest");
   assert.deepEqual(r.cropToAspect(1536, 1024, 16 / 9), { x: 0, y: 80, w: 1536, h: 864 });
 });
+
+test("the whole deck: a slide's new lines, a build-up found from the printed lines, the run joined with the map, the context", async () => {
+  const r = await import("../teach/slidesRules");
+  const L = (t: string, y: number) => ({ t, x: 0.1, y, w: 0.5, h: 0.04 });
+  const s1 = [L("Closest pair: 8 points", 0.1), L("Step 1: sort by x", 0.2)];
+  const s2 = [L("Closest pair: 8 points", 0.1), L("Step 1: sort by x", 0.2), L("Step 2: split at the median", 0.3)];
+  const d = r.slideDiff(s1, s2);
+  assert.equal(d.buildsOn, true);
+  assert.deepEqual(d.added.map((l) => l.t), ["Step 2: split at the median"]);
+  assert.equal(r.slideDiff([L("Arrays", 0.1), L("Indexing", 0.2)], [L("Linked lists", 0.1), L("Nodes", 0.2)]).buildsOn, false);
+  const map = r.cleanDeckMap({ summary: "Closest pair of points", sections: [{ from: 1, to: 3, title: "The algorithm" }, { from: 2, to: 9, title: "bad" }], runs: [{ from: 2, to: 2, what: "too short" }] }, 3);
+  assert.ok(map);
+  assert.equal(map.sections.length, 1);
+  assert.equal(map.runs.length, 0);
+  const runs = r.buildRuns(map, [false, true, true]);
+  assert.deepEqual(runs.map((x) => [x.from, x.to]), [[1, 3]]);
+  const ctx = r.slideContext(2, 3, map, runs, r.slideDiff(s2, [...s2, L("Step 3: check the strip", 0.4)]));
+  assert.match(ctx, /step 3 of 3/);
+  assert.match(ctx, /do not introduce it again/);
+  assert.match(ctx, /New on this slide \(not on slide 2\): Step 3: check the strip/);
+});
+
+test("a drawn build-up: a small change is the next step; the rest shows at once, the change comes with its sentence", async () => {
+  const r = await import("../teach/slidesRules");
+  assert.equal(r.buildsVisually({ fraction: 0.003, box: { x: 0.23, y: 0.51, w: 0.12, h: 0.16 } }), true);
+  assert.equal(r.buildsVisually({ fraction: 0.09, box: { x: 0, y: 0, w: 0.96, h: 0.95 } }), false, "a new slide");
+  const box = { x: 0.2, y: 0.3, w: 0.2, h: 0.2 };
+  const bands = r.bandsAround(box);
+  assert.equal(bands.length, 4);
+  const area = bands.reduce((t, b) => t + b.w * b.h, 0) + box.w * box.h;
+  assert.ok(Math.abs(area - 1) < 0.01, "the bands and the box cover the slide");
+  const beat = r.slideBeat({ lessonId: "x", n: 7, total: 9, imageUrl: "/i", narration: { title: "Step", sentences: ["Now vertex 4 is visited.", "Its neighbours go on the queue."], regions: [] }, pageText: "", aspect: 16 / 9, changeBox: box }) as unknown as { draw: { ops: Array<{ spec: { stage: { slide: { reveal: Array<{ s: number }> }; parts: Array<{ name: string }> } } }> } };
+  const st = beat.draw.ops[0].spec.stage;
+  assert.deepEqual(st.slide.reveal.map((x) => x.s), [-1, -1, -1, -1, 0]);
+  assert.equal(st.parts[0].name, "the new step", "the tutor points at the change");
+});

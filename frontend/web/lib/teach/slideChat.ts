@@ -7,7 +7,7 @@ import { plainPng } from "@/lib/canvas/boardImages";
 import { costFor, priceFor } from "@/lib/modelPricing";
 import { plannerClient, plannerModel } from "@/lib/planner/server";
 import { getLesson, saveLesson } from "./store";
-import { narrateSlide, saveSlidesDoc, slideBoard, slideImageName, slidesDoc, type SlidesDoc } from "./slides";
+import { contextFor, ensureChanges, mapDeck, narrateSlide, saveSlidesDoc, slideBoard, slideImageName, slidesDoc, type SlidesDoc } from "./slides";
 import { cleanChatPlan, cropToAspect, deckForChat, hiddenAfterInsert, hiddenAfterMove, moved, templateSlide, type SlideChatPlan, type SlideNarration } from "./slidesRules";
 
 /**
@@ -161,12 +161,25 @@ export async function runSlideChat(teacherId: string, lessonId: string, instruct
   const nextN = () => Math.max(0, ...doc.pages.map((p) => p.n)) + 1;
   const done: string[] = [];
   let focus: number | null = null;
+  // The deck's map is read again once slides were added or moved (its slide numbers changed).
+  let mapStale = false;
   const explain = async (i: number, extra: { instruction?: string; teacherMade?: string }) => {
+    if (mapStale) {
+      const mapped = await mapDeck(doc);
+      doc.deckMap = mapped.map;
+      doc.costUsd += mapped.costUsd;
+      mapStale = false;
+    }
+    await ensureChanges(doc);
     const page = doc.pages[i];
+    const prevSaid = doc.narrations[i - 1]?.sentences.slice(-2).join(" ");
+    const place = contextFor(doc, i);
+    const prevJpeg = place.buildsOn && i > 0 ? await loadCanvasImage(teacherId, doc.pages[i - 1].image).catch(() => null) : null;
     const jpeg = await loadCanvasImage(teacherId, page.image);
     if (!jpeg) throw new Error(`Slide ${i + 1}'s picture could not be found.`);
     const made = await narrateSlide(page, {
       title: doc.title, n: i + 1, total: doc.pages.length, prevTitle: doc.narrations[i - 1]?.title, prevText: doc.pages[i - 1]?.text, nextText: doc.pages[i + 1]?.text,
+      deck: place.text, ...(prevSaid ? { prevSaid } : {}), ...(prevJpeg ? { prevImageDataUrl: `data:image/jpeg;base64,${prevJpeg.toString("base64")}` } : {}),
       fidelity: doc.fidelity, imageDataUrl: `data:image/jpeg;base64,${jpeg.toString("base64")}`,
       ...(extra.instruction ? { instruction: extra.instruction, current: doc.narrations[i] } : {}),
       ...(extra.teacherMade ? { teacherMade: extra.teacherMade } : {}),
@@ -198,6 +211,8 @@ export async function runSlideChat(teacherId: string, lessonId: string, instruct
         doc.beats.splice(at, 0, null);
         doc.narrations.splice(at, 0, null);
         hidden = hiddenAfterInsert(hidden, at);
+        mapStale = true;
+        doc.pages = doc.pages.map((p) => ({ ...p, change: undefined }));
         await explain(at, { teacherMade: [op.explain, `Title: ${op.title}`, op.points.length ? `Points: ${op.points.join("; ")}` : ""].filter(Boolean).join("\n") });
         focus ??= at;
         done.push(`added “${op.title}” as slide ${at + 1}`);
@@ -211,6 +226,7 @@ export async function runSlideChat(teacherId: string, lessonId: string, instruct
         const image = slideImageName(doc.id, n);
         await saveCanvasImage(teacherId, image, drawn.jpeg);
         doc.pages[i] = { ...doc.pages[i], n, image, lines: [], text: `${doc.pages[i].text}\n(changed: ${op.change})`, made: "changed" };
+        doc.pages = doc.pages.map((p, k) => (k === i || k === i + 1 ? { ...p, change: undefined } : p));
         await explain(i, { instruction: `The slide was just changed: ${op.change}. Explain the slide as it is now.` });
         focus ??= i;
         done.push(`changed slide ${i + 1}`);
@@ -229,6 +245,8 @@ export async function runSlideChat(teacherId: string, lessonId: string, instruct
         doc.beats = moved(doc.beats, from, to);
         doc.narrations = moved(doc.narrations, from, to);
         hidden = hiddenAfterMove(hidden, from, to);
+        mapStale = true;
+        doc.pages = doc.pages.map((p) => ({ ...p, change: undefined }));
         focus ??= to;
         done.push(`moved slide ${op.slide} to ${op.to}`);
       }
@@ -238,6 +256,7 @@ export async function runSlideChat(teacherId: string, lessonId: string, instruct
     }
   }
 
+  await ensureChanges(doc);
   // Every board again, in order: places and neighbours changed; unchanged narration is already spoken (cached).
   for (let i = 0; i < doc.pages.length; i++) {
     const narration = doc.narrations[i] as SlideNarration | null;

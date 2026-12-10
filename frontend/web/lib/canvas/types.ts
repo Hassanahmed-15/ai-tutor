@@ -126,6 +126,9 @@ export type IllustrationStage = {
      * whole at once, as before. The whole slide is shown once its last sentence has been said.
      */
     reveal?: Array<{ x: number; y: number; w: number; h: number; s: number; /** The exact printed lines of a named part (highlighted as it is taught). */ lines?: Array<{ x: number; y: number; w: number; h: number }> }>;
+    /** A build-up slide (the next step of the slide before): the slide before, shown under it until the new step is
+     *  wiped in — the step happens as Aria explains it, like the animation it was made from. */
+    prevSrc?: string;
   };
   /** An openly licensed image found for this board (lib/canvas/boardImages.ts), shown with its credit. */
   credit?: { title: string; creator: string; license: string; sourceUrl: string; provider: string; /** Redrawn by the image model from it, not the original. */ redrawn?: boolean };

@@ -8,7 +8,8 @@ import { boardSpokenSentences, boardVoiceOf } from "@/lib/narrationText";
 import { plannerClient, plannerModel } from "@/lib/planner/server";
 import { withVoice } from "@/lib/voices";
 import type { Beat } from "@/lib/lessonContent";
-import { cleanNarration, linesForModel, slideBeat, type SlideLine, type SlideNarration } from "./slidesRules";
+import { buildRuns, buildsVisually, cleanDeckMap, cleanNarration, linesForModel, slideBeat, slideContext, slideDiff, type DeckMap, type SlideLine, type SlideNarration, type VisualChange } from "./slidesRules";
+import { slideChange, thumbnail } from "./slideVision";
 
 /**
  * "YOUR SLIDES, NARRATED" (lib/teach/slidesRules.ts): the teacher's slides kept as images, and Aria's words for each —
@@ -26,10 +27,12 @@ export type SlidesDoc = {
   voice?: string;
   status: "making" | "ready" | "failed";
   /** `n` names the page for good (its picture, its board's id); its place is its index. `made`: drawn in the studio chat. */
-  pages: Array<{ n: number; aspect: number; image: string; text: string; lines: SlideLine[]; made?: "added" | "changed" }>;
+  pages: Array<{ n: number; aspect: number; image: string; text: string; lines: SlideLine[]; made?: "added" | "changed"; /** Its picture against the slide before (null for the first); undefined until compared. */ change?: VisualChange | null }>;
   /** One per page, in order; null while that slide's words are being written. */
   beats: Array<Beat | null>;
   narrations: Array<SlideNarration | null>;
+  /** The whole deck read once before any slide is explained (what it teaches, its sections, its step-by-step runs). */
+  deckMap?: DeckMap | null;
   costUsd: number;
   error?: string;
   createdAt: string;
@@ -61,6 +64,8 @@ Reply with JSON only: {"title": "the slide's own title or a short name for it", 
   - Unless this is the last slide, end on a point that leads into the next one; the last slide closes the lecture by drawing its main points together.
 - ${fidelity === "strict" ? "Say ONLY what is on the slides: no examples, facts, numbers or stories that are not on them. Your explaining and linking words are yours (what a point means, why it matters, how it connects); every fact is the slide's." : "Teach from the slide first; you may add ONE short everyday example or a plainer explanation where it really helps, never a fact that contradicts the slide."}
 - "regions": for EVERY sentence about a part of the slide, that part, in the slide's reading order. Name the EXACT printed lines the sentence talks about ("lines": the line numbers, only those lines — not the whole block when the sentence is about one bullet); the student sees exactly those lines highlighted as you say it. Only a picture, chart or diagram (no printed lines) is given by its box ("box": [x, y, w, h] as fractions). "s" is the 0-based sentence it goes with. The slide is revealed part by part as you speak, so together the regions should cover the whole slide (its title, every point, every picture). A linking sentence may have no region. Never point at a part the sentence is not about.
+- THE WHOLE DECK is given below: you know what came before and what comes after. Never re-teach what an earlier slide taught; refer back to it ("as we saw…") and build on it.
+- A slide that CONTINUES the slide before (the same example, diagram, table or derivation with a step added — slides made from one animation): it is the SAME one, never a new example. Do not introduce it again or describe it from the start: say what has changed ("Now the next step: …"), explain ONLY what is new on it and why, and where it leads. Its regions are the NEW lines. A short slide is fine here.
 - A slide with nothing to teach (a title slide, "Questions?", a blank page): one to three sentences that open or close the lecture, and no regions.
 - No markdown.`;
 
@@ -72,11 +77,76 @@ const LINKS = [
   "why this slide matters after the last one",
 ];
 
+const DECK_SYSTEM = `You prepare a teacher's slide deck for a lecture. You get every slide's printed words, in order.
+Reply with JSON only: {"summary": "two or three sentences: what the whole deck teaches, in order", "sections": [{"from": 1, "to": 4, "title": "short name"}], "runs": [{"from": 5, "to": 19, "what": "worked example: closest pair of 8 points"}]}
+- sections: the deck's parts in order, covering every slide.
+- runs: groups of consecutive slides that build ONE thing up step by step — the same example, diagram, table, code or derivation shown again with a step added (often an animation exported as slides). Only real runs of two or more slides; "what" names that one thing.`;
+
+/** The whole deck read once (one luna call on every slide's printed words): its map, or null when it cannot be read. */
+export async function mapDeck(doc: Pick<SlidesDoc, "title" | "pages">, /** Small pictures of every slide, for a deck whose slides carry few printed words. */ thumbs: string[] = []): Promise<{ map: DeckMap | null; costUsd: number }> {
+  const text = doc.pages.map((p, i) => `Slide ${i + 1}: ${(p.lines.length ? p.lines.map((l) => l.t).join(" / ") : p.text).replace(/\s+/g, " ").slice(0, 500) || "(a picture, no printed words)"}`).join("\n");
+  try {
+    const model = plannerModel();
+    const res = await plannerClient().chat.completions.create({
+      model,
+      messages: [{ role: "system", content: DECK_SYSTEM }, { role: "user", content: thumbs.length
+        ? [{ type: "text", text: `Deck: "${doc.title}". Its slides' pictures follow in order (slide 1 first), then their printed words.\n\n${text}`.slice(0, 60_000) }, ...thumbs.slice(0, 80).map((url) => ({ type: "image_url", image_url: { url, detail: "low" } }))]
+        : `Deck: "${doc.title}"\n\n${text}`.slice(0, 60_000) }],
+      response_format: { type: "json_object" },
+      max_completion_tokens: 3000,
+      reasoning_effort: "low",
+    } as unknown as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming);
+    let raw: unknown = null;
+    try { raw = JSON.parse(res.choices[0]?.message?.content ?? ""); } catch { raw = null; }
+    return { map: cleanDeckMap(raw, doc.pages.length), costUsd: costFor(model, res.usage) };
+  } catch (e) {
+    console.warn("[teach-slides] the deck could not be mapped:", e);
+    return { map: null, costUsd: 0 };
+  }
+}
+
+/** Where slide i sits in the whole lecture (the deck map, its run and step, what is new on it): for its words. */
+export function contextFor(doc: Pick<SlidesDoc, "pages" | "deckMap">, i: number): { text: string; buildsOn: boolean; changeBox: VisualChange["box"] } {
+  const builds = doc.pages.map((p, k) => slideDiff(doc.pages[k - 1]?.lines, p.lines).buildsOn || buildsVisually(p.change));
+  const runs = buildRuns(doc.deckMap ?? null, builds);
+  const diff = slideDiff(doc.pages[i - 1]?.lines, doc.pages[i]?.lines ?? []);
+  const change = doc.pages[i]?.change;
+  const changeBox = buildsVisually(change) ? change!.box : null;
+  const n = i + 1;
+  return { text: slideContext(i, doc.pages.length, doc.deckMap ?? null, runs, diff, changeBox), buildsOn: builds[i] || runs.some((r) => r.from < n && r.to >= n), changeBox };
+}
+
+/** Every slide's picture compared with the one before, where not done yet (free; pictures from the teacher's store). */
+export async function ensureChanges(doc: SlidesDoc): Promise<boolean> {
+  if (doc.pages.every((p, i) => p.change !== undefined || i === 0)) return false;
+  let prev: Buffer | null = null;
+  for (const [i, p] of doc.pages.entries()) {
+    const cur = await loadCanvasImage(doc.teacherId, p.image).catch(() => null);
+    if (p.change === undefined) doc.pages[i] = { ...p, change: i === 0 || !prev || !cur ? null : await slideChange(prev, cur, p.aspect).catch(() => null) };
+    prev = cur;
+  }
+  return true;
+}
+
+/** Small pictures of every slide, for reading a deck whose slides carry few printed words (else none). */
+async function thumbsFor(doc: SlidesDoc): Promise<string[]> {
+  const words = doc.pages.reduce((t, p) => t + p.lines.length, 0) / Math.max(1, doc.pages.length);
+  if (words >= 3) return [];
+  const out: string[] = [];
+  for (const p of doc.pages.slice(0, 80)) {
+    const jpeg = await loadCanvasImage(doc.teacherId, p.image).catch(() => null);
+    if (jpeg) out.push(await thumbnail(jpeg).catch(() => ""));
+  }
+  return out.filter(Boolean);
+}
+
 /** One slide's words (and, for a change the teacher asked for, the slide's words written again). */
-export async function narrateSlide(page: SlidesDoc["pages"][number], ctx: { title: string; n: number; total: number; prevTitle?: string; /** The printed text of the slides either side (the lecture's flow in and out of this one). */ prevText?: string; nextText?: string; /** A slide the teacher had made in the studio chat: what they want taught on it. */ teacherMade?: string; fidelity: SlidesDoc["fidelity"]; imageDataUrl: string; instruction?: string; current?: SlideNarration | null }): Promise<{ narration: SlideNarration; costUsd: number }> {
+export async function narrateSlide(page: SlidesDoc["pages"][number], ctx: { title: string; n: number; total: number; prevTitle?: string; /** The printed text of the slides either side (the lecture's flow in and out of this one). */ prevText?: string; nextText?: string; /** A slide the teacher had made in the studio chat: what they want taught on it. */ teacherMade?: string; /** The whole deck and this slide's place in it (contextFor). */ deck?: string; /** A build-up: the slide before, to see what changed. */ prevImageDataUrl?: string; /** What Aria said on the slide before (its last sentences). */ prevSaid?: string; fidelity: SlidesDoc["fidelity"]; imageDataUrl: string; instruction?: string; current?: SlideNarration | null }): Promise<{ narration: SlideNarration; costUsd: number }> {
   const model = plannerModel();
   const text = [
     `Lecture: "${ctx.title}". This is slide ${ctx.n} of ${ctx.total}${ctx.n === 1 ? " (the lecture opens here)" : ctx.n === ctx.total ? " (the last slide: close the lecture)" : ""}.`,
+    ...(ctx.deck ? [ctx.deck] : []),
+    ...(ctx.prevSaid ? [`What you said on the slide before ends: "${ctx.prevSaid}"`] : []),
     ...(ctx.n > 1 ? [`The slide before${ctx.prevTitle ? `, "${ctx.prevTitle}",` : ""} said: ${(ctx.prevText ?? "").replace(/\s+/g, " ").slice(0, 500) || "(a picture)"}`] : []),
     // Slides are written four at a time and cannot see how their neighbours open: each gets its own kind of link in,
     // so the lecture does not start every slide with the same words ("Building on…" three times in five).
@@ -90,7 +160,9 @@ export async function narrateSlide(page: SlidesDoc["pages"][number], ctx: { titl
     model,
     messages: [
       { role: "system", content: SYSTEM(ctx.fidelity) },
-      { role: "user", content: [{ type: "text", text }, { type: "image_url", image_url: { url: ctx.imageDataUrl, detail: "high" } }] },
+      { role: "user", content: ctx.prevImageDataUrl
+        ? [{ type: "text", text: `${text}\n\nTwo pictures follow: FIRST the slide before, THEN this slide. Explain this slide; what changed between them is the new step.` }, { type: "image_url", image_url: { url: ctx.prevImageDataUrl, detail: "high" } }, { type: "image_url", image_url: { url: ctx.imageDataUrl, detail: "high" } }]
+        : [{ type: "text", text }, { type: "image_url", image_url: { url: ctx.imageDataUrl, detail: "high" } }] },
     ],
     response_format: { type: "json_object" },
     max_completion_tokens: 2500,
@@ -106,7 +178,9 @@ export async function narrateSlide(page: SlidesDoc["pages"][number], ctx: { titl
 /** The slide's board, its narration made in the lesson's voice before it is shown. */
 export async function slideBoard(doc: SlidesDoc, i: number, narration: SlideNarration): Promise<Beat> {
   const page = doc.pages[i];
-  const beat = slideBeat({ lessonId: doc.id, n: page.n, position: i + 1, total: doc.pages.length, imageUrl: `/api/canvas-lecture/image/${page.image}`, narration, pageText: page.text, aspect: page.aspect, lines: page.lines });
+  const d = slideDiff(doc.pages[i - 1]?.lines, page.lines);
+  const changeBox = buildsVisually(page.change) && !page.lines.length ? page.change!.box : null;
+  const beat = slideBeat({ lessonId: doc.id, n: page.n, position: i + 1, ...(d.buildsOn ? { carried: d.kept } : {}), ...(changeBox ? { changeBox, prevImageUrl: `/api/canvas-lecture/image/${doc.pages[i - 1].image}` } : {}), total: doc.pages.length, imageUrl: `/api/canvas-lecture/image/${page.image}`, narration, pageText: page.text, aspect: page.aspect, lines: page.lines });
   await withVoice(doc.voice ?? null, () => prepareNarration(boardSpokenSentences(beat), { concurrency: 3, deadlineMs: 60_000, board: boardVoiceOf(beat) })).catch(() => []);
   return beat;
 }
@@ -120,15 +194,31 @@ export async function makeSlides(doc: SlidesDoc, images: string[], only?: number
   const current: SlidesDoc = { ...doc, beats: [...doc.beats], narrations: [...doc.narrations], status: "making" };
   let saving: Promise<void> = Promise.resolve();
   const persist = () => { saving = saving.then(() => saveSlidesDoc(current)).catch((e) => console.warn(`[teach-slides] ${doc.id} save failed:`, e)); return saving; };
+  // The whole deck first, so every slide is written knowing what it teaches and which slides build one thing up.
+  if (await ensureChanges(current)) await persist();
+  if (current.deckMap === undefined) {
+    const mapped = await mapDeck(current, await thumbsFor(current));
+    current.deckMap = mapped.map;
+    current.costUsd += mapped.costUsd;
+    await persist();
+  }
   await persist();
   const todo = (only ?? doc.pages.map((_, i) => i)).filter((i) => i >= 0 && i < doc.pages.length);
+  // A slide that builds on the one before waits (a little) for that slide's words, to carry on from them.
+  const finished = new Map<number, { promise: Promise<void>; resolve: () => void }>();
+  for (const i of todo) { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); finished.set(i, { promise, resolve }); }
   let next = 0;
   const worker = async () => {
     for (let k = next++; k < todo.length; k = next++) {
       const i = todo[k];
       let narration: SlideNarration;
+      const place = contextFor(current, i);
+      if (place.buildsOn && finished.has(i - 1)) await Promise.race([finished.get(i - 1)!.promise, new Promise((r) => setTimeout(r, 60_000))]);
+      const prevSaid = current.narrations[i - 1]?.sentences.slice(-2).join(" ");
+      // A build-up: Aria sees the slide before too, so she explains what changed.
+      const prevJpeg = place.buildsOn && i > 0 ? (images[i - 1] || await loadCanvasImage(doc.teacherId, doc.pages[i - 1].image).then((b) => (b ? `data:image/jpeg;base64,${b.toString("base64")}` : "")).catch(() => "")) : "";
       try {
-        const made = await narrateSlide(doc.pages[i], { title: doc.title, n: i + 1, total: doc.pages.length, prevTitle: current.narrations[i - 1]?.title, prevText: doc.pages[i - 1]?.text, nextText: doc.pages[i + 1]?.text, fidelity: doc.fidelity, imageDataUrl: images[i] });
+        const made = await narrateSlide(doc.pages[i], { title: doc.title, n: i + 1, total: doc.pages.length, prevTitle: current.narrations[i - 1]?.title, prevText: doc.pages[i - 1]?.text, nextText: doc.pages[i + 1]?.text, deck: place.text, ...(prevSaid ? { prevSaid } : {}), ...(prevJpeg ? { prevImageDataUrl: prevJpeg } : {}), fidelity: doc.fidelity, imageDataUrl: images[i] });
         narration = made.narration;
         current.costUsd += made.costUsd;
       } catch (e) {
@@ -137,7 +227,8 @@ export async function makeSlides(doc: SlidesDoc, images: string[], only?: number
         narration = { title: doc.pages[i].lines[0]?.t?.slice(0, 80) || `Slide ${i + 1}`, sentences: [`Let's look at slide ${i + 1}.`], regions: [] };
       }
       current.narrations[i] = narration;
-      current.beats[i] = await slideBoard(doc, i, narration).catch((e) => { console.warn(`[teach-slides] ${doc.id} slide ${i + 1} board failed:`, e); return null; });
+      finished.get(i)?.resolve();
+      current.beats[i] = await slideBoard(current, i, narration).catch((e) => { console.warn(`[teach-slides] ${doc.id} slide ${i + 1} board failed:`, e); return null; });
       await persist();
     }
   };
@@ -170,7 +261,9 @@ export function slidesAsPlan(doc: SlidesDoc): { topic: string; plan: Array<{ tit
 }
 
 /** Every slide's board made again from the words already written (no model call): a change to how boards are drawn. */
-export async function rebuildBoards(doc: SlidesDoc): Promise<SlidesDoc> {
+export async function rebuildBoards(doc0: SlidesDoc): Promise<SlidesDoc> {
+  const doc = { ...doc0, pages: [...doc0.pages] };
+  await ensureChanges(doc);
   const beats = await Promise.all(doc.pages.map((_, i) => (doc.narrations[i] ? slideBoard(doc, i, doc.narrations[i]!) : Promise.resolve(doc.beats[i]))));
   const next = { ...doc, beats };
   await saveSlidesDoc(next);

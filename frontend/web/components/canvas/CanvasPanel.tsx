@@ -913,7 +913,10 @@ function SlideReveal({ mark, shownThrough, sentenceProgress, reducedMotion }: { 
   return (
     <g className="cv-picture" data-no-marker="" data-slide-reveal={all ? "all" : String(shownThrough)}>
       <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} rx={6} fill={mark.paper ?? "#ffffff"} />
-      {mark.src && <BoardImage key={`${mark.src}-ghost`} src={mark.src} x={rect.x} y={rect.y} width={rect.w} height={rect.h} preserveAspectRatio="xMidYMid meet" opacity={all ? 1 : 0.2} />}
+      {/* Under the slide: a build-up shows the slide before (the step not taken yet); any other slide, itself faintly. */}
+      {mark.src && (!all && mark.prevSrc
+        ? <BoardImage key={`${mark.prevSrc}-before`} src={mark.prevSrc} x={rect.x} y={rect.y} width={rect.w} height={rect.h} preserveAspectRatio="xMidYMid meet" />
+        : <BoardImage key={`${mark.src}-ghost`} src={mark.src} x={rect.x} y={rect.y} width={rect.w} height={rect.h} preserveAspectRatio="xMidYMid meet" opacity={all ? 1 : 0.2} />)}
       {!all && mark.src && (
         <>
           <mask id={id} maskUnits="userSpaceOnUse" x={rect.x} y={rect.y} width={rect.w} height={rect.h}>
@@ -928,25 +931,9 @@ function SlideReveal({ mark, shownThrough, sentenceProgress, reducedMotion }: { 
             </g>
           </mask>
           <BoardImage key={`${mark.src}-crisp`} src={mark.src} x={rect.x} y={rect.y} width={rect.w} height={rect.h} preserveAspectRatio="xMidYMid meet" mask={`url(#${id})`} />
-          {/* The part being taught, marked exactly: its printed lines swept with a highlighter one after another as the
-              sentence goes (owner 2026-12-10: "mark exactly what it is teaching"); a picture part gets a pen line under it. */}
+          {/* The part being taught: a pen line under it, drawn as the sentence goes (the tutor points at it too). The
+              yellow highlighter over its lines was taken out (owner 2026-12-10: "useless, remove it"). */}
           {active.map((r, i) => {
-            const p = Math.min(1, Math.max(0, sentenceProgress) * 2.2);
-            if (r.lines?.length) {
-              const total = r.lines.reduce((t, l) => t + l.w, 0) || 1;
-              let before = 0;
-              return (
-                <g key={`h${i}`} data-slide-highlight="">
-                  {r.lines.map((l, k) => {
-                    const start = before / total;
-                    before += l.w;
-                    const share = Math.max(0, Math.min(1, (p - start) / (l.w / total)));
-                    const pad = Math.max(1.5, l.h * 0.12);
-                    return share > 0.01 ? <rect key={k} x={l.x - pad} y={l.y - pad} width={(l.w + 2 * pad) * share} height={l.h + 2 * pad} rx={Math.min(4, l.h / 3)} fill="#facc15" opacity={0.34} /> : null;
-                  })}
-                </g>
-              );
-            }
             const len = r.rect.w * Math.min(1, Math.max(0, sentenceProgress) * 2.6);
             const y = Math.min(rect.y + rect.h - 2, r.rect.y + r.rect.h + 3);
             return len > 2 ? <line key={`u${i}`} x1={r.rect.x} y1={y} x2={r.rect.x + len} y2={y} stroke={ARIA_INK} strokeWidth={3.2} strokeLinecap="round" opacity={0.9} /> : null;
@@ -955,7 +942,9 @@ function SlideReveal({ mark, shownThrough, sentenceProgress, reducedMotion }: { 
       )}
       <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} rx={6} fill="none" stroke="#e7e2d6" strokeWidth={1.5} opacity={0.6} />
       {/* Where the slide's words and pictures are (the tutor stands beside them, never on them); drawn as nothing. */}
-      {(mark.reveal ?? []).map((r, i) => <rect key={`ink${i}`} data-slide-ink="" x={r.rect.x} y={r.rect.y} width={r.rect.w} height={r.rect.h} fill="none" stroke="none" pointerEvents="none" />)}
+      {/* (Not the parts already on the slide before — on a build-up they are the whole rest of the slide, and she had
+          nowhere to stand.) */}
+      {(mark.reveal ?? []).map((r, i) => r.s < 0 ? null : <rect key={`ink${i}`} data-slide-ink="" x={r.rect.x} y={r.rect.y} width={r.rect.w} height={r.rect.h} fill="none" stroke="none" pointerEvents="none" />)}
     </g>
   );
 }

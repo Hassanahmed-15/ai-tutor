@@ -91,7 +91,7 @@ export function exactRegion(b: Box, lines: SlideLine[]): { box: Box; lines: Box[
  * them all, on the first sentence); with no named parts the lines are spread over the sentences in order. A slide with
  * no printed lines (a photo of a slide) is uncovered top to bottom, one band a sentence.
  */
-export function revealOf(narration: SlideNarration, lines: SlideLine[]): Array<Box & { s: number; lines?: Box[] }> {
+export function revealOf(narration: SlideNarration, lines: SlideLine[], /** Lines already on the slide before (a build-up): shown from the start, not revealed again. */ carried: SlideLine[] = []): Array<Box & { s: number; lines?: Box[] }> {
   const n = Math.max(1, narration.sentences.length);
   const round = (v: number) => Number(Math.max(0, Math.min(1, v)).toFixed(4));
   const box = (b: Box, s: number) => ({ x: round(b.x), y: round(b.y), w: round(Math.min(b.w, 1 - b.x)), h: round(Math.min(b.h, 1 - b.y)), s: Math.max(0, Math.min(n - 1, s)) });
@@ -115,6 +115,7 @@ export function revealOf(narration: SlideNarration, lines: SlideLine[]): Array<B
   const out: Array<Box & { s: number; lines?: Box[] }> = [];
   for (const o of order) {
     if (o.named) { carry = o.s; out.push(o.b as Box & { s: number; lines?: Box[] }); }
+    else if (carried.includes(o.b as SlideLine)) out.push({ ...box(o.b, 0), s: -1 });
     else out.push(box(o.b, carry));
   }
   return out;
@@ -124,7 +125,7 @@ export function revealOf(narration: SlideNarration, lines: SlideLine[]): Array<B
  * One slide as a lesson board: the page as the picture (shown as printed), the regions as its parts, the pen circling
  * each region as its sentence is said. No notes column: the slide is the board.
  */
-export function slideBeat(opts: { lessonId: string; n: number; /** Its place in the deck now (slides can be added and moved); n by default. */ position?: number; total: number; imageUrl: string; narration: SlideNarration; pageText: string; aspect: number; lines?: SlideLine[] }): Beat {
+export function slideBeat(opts: { lessonId: string; n: number; /** Its place in the deck now (slides can be added and moved); n by default. */ position?: number; /** Lines it keeps from the slide before (a build-up). */ carried?: SlideLine[]; /** A drawn build-up: the one area that changed from the slide before. */ changeBox?: { x: number; y: number; w: number; h: number } | null; /** …and the slide before's picture (shown under it until the step comes in). */ prevImageUrl?: string; total: number; imageUrl: string; narration: SlideNarration; pageText: string; aspect: number; lines?: SlideLine[] }): Beat {
   const { n, narration } = opts;
   const at = opts.position ?? n;
   // The tutor points at the exact printed lines too (exactRegion), not the model's rough box.
@@ -136,12 +137,21 @@ export function slideBeat(opts: { lessonId: string; n: number; /** Its place in 
       labelBox: { x: Number(g.box.x.toFixed(4)), y: Number(g.box.y.toFixed(4)), w: Number(g.box.w.toFixed(4)), h: Number(g.box.h.toFixed(4)) },
     };
   });
+  // A drawn build-up: the rest of the slide is the last slide's (shown at once); the changed area comes in on the
+  // sentence that explains it, and the tutor points at it.
+  const cb = opts.changeBox ?? null;
+  const overlaps = (b: Box) => cb !== null && b.x < cb.x + cb.w && b.x + b.w > cb.x && b.y < cb.y + cb.h && b.y + b.h > cb.y;
+  const changeS = cb ? (narration.regions.filter((g) => overlaps(g.box)).map((g) => g.s).sort((a, b) => a - b)[0] ?? 0) : 0;
+  if (cb && !parts.some((p) => overlaps(p.labelBox))) {
+    parts.push({ id: `r${parts.length + 1}`, name: "the new step", s: changeS, x: Number((cb.x + cb.w / 2).toFixed(4)), y: Number((cb.y + cb.h / 2).toFixed(4)), labelBox: { x: cb.x, y: cb.y, w: cb.w, h: cb.h } });
+  }
+  const reveal = cb ? [...bandsAround(cb).map((b) => ({ ...b, s: -1 })), { ...cb, s: changeS }] : revealOf(narration, opts.lines ?? [], opts.carried ?? []);
   const cues = parts.map((p) => ({ s: p.s, at: 0.15, action: "circle" as const, target: p.id }));
   const spec = {
     v: 1 as const,
     heading: narration.title,
     notes: [],
-    stage: { kind: "illustration" as const, subject: `Slide ${at} as the teacher made it: ${narration.title}`, parts, labels: [], src: opts.imageUrl, paper: "#ffffff", fromDocument: { page: at, caption: narration.title }, slide: { aspect: Number(opts.aspect.toFixed(4)), reveal: revealOf(narration, opts.lines ?? []) }, description: opts.pageText.slice(0, 600) },
+    stage: { kind: "illustration" as const, subject: `Slide ${at} as the teacher made it: ${narration.title}`, parts, labels: [], src: opts.imageUrl, paper: "#ffffff", fromDocument: { page: at, caption: narration.title }, slide: { aspect: Number(opts.aspect.toFixed(4)), reveal, ...(cb && opts.prevImageUrl ? { prevSrc: opts.prevImageUrl } : {}) }, description: opts.pageText.slice(0, 600) },
     cues,
   };
   return {
@@ -262,4 +272,121 @@ export function cropToAspect(w: number, h: number, aspect: number): { x: number;
   if (w / h > aspect) { const cw = Math.round(h * aspect); return { x: Math.round((w - cw) / 2), y: 0, w: cw, h }; }
   const ch = Math.round(w / aspect);
   return { x: 0, y: Math.round((h - ch) / 2), w, h: ch };
+}
+
+/* ── THE WHOLE DECK (owner 2026-12-10: "slide 1 should know slide 40; one example built up over 15 slides was taught
+ * as 15 new examples"). Each slide used to be explained knowing only its neighbours' printed text. Now the deck is
+ * read first (a map: what it teaches, its sections, and the runs of slides that build ONE thing up step by step),
+ * each slide's new lines are found against the slide before, and a slide that builds on the last is explained as the
+ * next step of the same thing. ─────────────────────────────────────────────────────────────────────────────────── */
+
+export type DeckMap = {
+  summary: string;
+  sections: Array<{ from: number; to: number; title: string }>;
+  /** Slides that build ONE example, diagram or derivation up step by step (1-based, inclusive). */
+  runs: Array<{ from: number; to: number; what: string }>;
+};
+
+const norm = (t: string) => t.toLowerCase().replace(/\s+/g, " ").replace(/[^\p{L}\p{N} ]/gu, "").trim();
+
+/**
+ * What a slide has that the slide before did not (its printed lines, compared as words), and whether it BUILDS ON the
+ * slide before: most of that slide's lines are still on this one (a step-by-step build, an animation exported as
+ * slides, the same table with one more row).
+ */
+export function slideDiff(prev: SlideLine[] | undefined, cur: SlideLine[]): { added: SlideLine[]; kept: SlideLine[]; buildsOn: boolean } {
+  if (!prev?.length) return { added: cur, kept: [], buildsOn: false };
+  const pool = new Map<string, number>();
+  for (const l of prev) { const k = norm(l.t); if (k) pool.set(k, (pool.get(k) ?? 0) + 1); }
+  const added: SlideLine[] = [], kept: SlideLine[] = [];
+  for (const l of cur) {
+    const k = norm(l.t);
+    const left = pool.get(k) ?? 0;
+    if (k && left > 0) { pool.set(k, left - 1); kept.push(l); } else added.push(l);
+  }
+  const prevWords = prev.filter((l) => norm(l.t)).length;
+  return { added, kept, buildsOn: prevWords >= 2 && kept.length >= Math.max(2, Math.ceil(prevWords * 0.6)) };
+}
+
+/** The model's deck map made safe: slide numbers in range, runs of at least two slides, text bounded. */
+export function cleanDeckMap(raw: unknown, slides: number): DeckMap | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const span = (x: Record<string, unknown>) => {
+    const from = Math.round(Number(x.from)), to = Math.round(Number(x.to));
+    return Number.isInteger(from) && Number.isInteger(to) && from >= 1 && to <= slides && from <= to ? { from, to } : null;
+  };
+  const sections = (Array.isArray(r.sections) ? r.sections : []).flatMap((s) => {
+    if (!s || typeof s !== "object") return [];
+    const x = s as Record<string, unknown>, sp = span(x), title = str(x.title, 100);
+    return sp && title ? [{ ...sp, title }] : [];
+  }).slice(0, 30);
+  const runs = (Array.isArray(r.runs) ? r.runs : []).flatMap((s) => {
+    if (!s || typeof s !== "object") return [];
+    const x = s as Record<string, unknown>, sp = span(x), what = str(x.what, 200);
+    return sp && sp.to > sp.from && what ? [{ ...sp, what }] : [];
+  }).slice(0, 30);
+  const summary = str(r.summary, 500);
+  if (!summary && !sections.length && !runs.length) return null;
+  return { summary, sections, runs };
+}
+
+/** The runs of slides that build one thing up: the model's, joined with the chains the printed lines show. */
+export function buildRuns(map: DeckMap | null, builds: boolean[]): Array<{ from: number; to: number; what: string }> {
+  const out = [...(map?.runs ?? [])];
+  let start = -1;
+  for (let i = 0; i <= builds.length; i++) {
+    if (i < builds.length && builds[i]) { if (start < 0) start = i - 1; continue; }
+    if (start >= 0) {
+      const from = start + 1, to = i; // 1-based: slide start+1 .. slide i
+      if (!out.some((r) => r.from <= from && r.to >= to)) out.push({ from, to, what: "one thing built up step by step" });
+      start = -1;
+    }
+  }
+  return out.sort((a, b) => a.from - b.from);
+}
+
+/**
+ * Where one slide sits in the whole lecture, for the words written for it: what the deck teaches, its sections, the
+ * run it is a step of (and which step), and what is new on it compared with the slide before.
+ */
+export function slideContext(i: number, total: number, map: DeckMap | null, runs: Array<{ from: number; to: number; what: string }>, diff: { added: SlideLine[]; buildsOn: boolean }, changeBox?: { x: number; y: number; w: number; h: number } | null): string {
+  const n = i + 1;
+  const parts: string[] = [];
+  if (map?.summary) parts.push(`The whole deck (${total} slides): ${map.summary}`);
+  if (map?.sections.length) parts.push(`Its sections: ${map.sections.map((s) => `${s.from === s.to ? s.from : `${s.from}–${s.to}`} ${s.title}`).join("; ")}.`);
+  const section = map?.sections.find((s) => s.from <= n && s.to >= n);
+  if (section) parts.push(`This slide is in "${section.title}".`);
+  const run = runs.find((r) => r.from <= n && r.to >= n);
+  if (run) {
+    const step = n - run.from + 1, steps = run.to - run.from + 1;
+    parts.push(step === 1
+      ? `Slides ${run.from}–${run.to} are ONE ${run.what}, built up over ${steps} slides; this is its first slide: introduce it here, once.`
+      : `Slides ${run.from}–${run.to} are ONE ${run.what}, built up over ${steps} slides; this is step ${step} of ${steps}. It is the SAME one as on slide ${n - 1}: do not introduce it again or call it a new example — carry on from the last step.`);
+  }
+  if (changeBox) parts.push(`Its picture is the slide before with ONE area changed, at [${[changeBox.x, changeBox.y, changeBox.w, changeBox.h].map((v) => v.toFixed(2)).join(", ")}] (x, y, w, h as fractions): that change is the new step. Explain it, and give it as the region of the sentence that explains it.`);
+  else if (diff.buildsOn || run) {
+    const added = diff.added.map((l) => l.t).filter(Boolean);
+    parts.push(added.length ? `New on this slide (not on slide ${n - 1}): ${added.join(" / ").slice(0, 600)}` : `This slide changes little from slide ${n - 1} in its printed words: say what has changed in the picture, briefly.`);
+  }
+  return parts.join("\n");
+}
+
+/** A slide's picture compared with the one before (lib/teach/slideVision.ts): the share that changed and where. */
+export type VisualChange = { fraction: number; box: { x: number; y: number; w: number; h: number } | null };
+
+/** The picture is the slide before with a small part changed: the next step of the same thing, drawn. */
+export function buildsVisually(c: VisualChange | null | undefined): boolean {
+  return Boolean(c && c.box && c.fraction > 0 && c.fraction <= 0.03 && c.box.w * c.box.h <= 0.3);
+}
+
+/** The slide around a box, as up to four bands (what was already on the slide before: shown from the start). */
+export function bandsAround(b: { x: number; y: number; w: number; h: number }): Array<{ x: number; y: number; w: number; h: number }> {
+  const r = (v: number) => Number(Math.max(0, Math.min(1, v)).toFixed(4));
+  return [
+    { x: 0, y: 0, w: 1, h: r(b.y) },
+    { x: 0, y: r(b.y + b.h), w: 1, h: r(1 - b.y - b.h) },
+    { x: 0, y: r(b.y), w: r(b.x), h: r(b.h) },
+    { x: r(b.x + b.w), y: r(b.y), w: r(1 - b.x - b.w), h: r(b.h) },
+  ].filter((x) => x.w > 0.005 && x.h > 0.005);
 }
