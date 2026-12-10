@@ -7,6 +7,7 @@ import { progressiveSession, replaceProgressiveSession } from "@/lib/progressive
 import { rewriteCanvasBoard } from "@/lib/progressiveLectureWorker";
 import { withSpendScope } from "@/lib/spend/scope";
 import { runSlideChat } from "@/lib/teach/slideChat";
+import { runLessonChat } from "@/lib/teach/lessonChat";
 
 /**
  * POST /api/teach/lessons/[id]/edit {sequence, instruction} — the teacher's change to one board. The board's words are
@@ -26,12 +27,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const { id } = await params;
   const lesson = isSessionId(id) ? await getLesson(me.id, id) : null;
   if (!lesson) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  const body = (await req.json().catch(() => null)) as { sequence?: unknown; instruction?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as { sequence?: unknown; instruction?: unknown; single?: unknown } | null;
   const instruction = cleanInstruction(body?.instruction);
   const seq = body?.sequence;
   if (!instruction) return NextResponse.json({ error: "Say what to change." }, { status: 400 });
-  // "Your slides, narrated": the studio chat, for the whole deck (lib/teach/slideChat.ts).
-  if (lesson.slides) return editSlide(req, me.id, id, lesson, seq, instruction);
+  // The studio chat, for the whole lesson: narrated slides (lib/teach/slideChat.ts) or a lesson Aria made
+  // (lib/teach/lessonChat.ts) — the same operations, each on its own kind of board. The old one-board edit below stays
+  // for a lesson still being made ({single: true}).
+  const single = (body as { single?: unknown } | null)?.single === true;
+  if (lesson.slides) return editSlide(req, me.id, id, lesson, seq, instruction, runSlideChat);
+  if (!single && !lesson.copiedFrom) return editSlide(req, me.id, id, lesson, seq, instruction, runLessonChat);
   const session = await progressiveSession(me.id, id);
   if (!session) return NextResponse.json({ error: "Not found" }, { status: 404 });
   if (session.boardEngine !== "canvas") return NextResponse.json({ error: "This lesson was made before boards could be edited." }, { status: 409 });
@@ -78,7 +83,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
  * the whole deck — is planned into operations (explain again, add a slide in the deck's template, change a slide,
  * take out, put back, move) and carried out after the answer (202); the studio polls until Aria's reply is in.
  */
-async function editSlide(req: Request, teacherId: string, id: string, lesson: NonNullable<Awaited<ReturnType<typeof getLesson>>>, seq: unknown, instruction: string) {
+async function editSlide(req: Request, teacherId: string, id: string, lesson: NonNullable<Awaited<ReturnType<typeof getLesson>>>, seq: unknown, instruction: string, run: typeof runSlideChat) {
   const key = `${id}:chat`;
   if (running.has(key)) return NextResponse.json({ error: "Aria is still working on your last message." }, { status: 409 });
   const open = typeof seq === "number" && Number.isInteger(seq) && seq >= 0 ? seq : 0;
@@ -92,7 +97,7 @@ async function editSlide(req: Request, teacherId: string, id: string, lesson: No
     let reply: string | undefined;
     let focus: number | null = null;
     try {
-      const done = await runSlideChat(teacherId, id, instruction, open, history);
+      const done = await run(teacherId, id, instruction, open, history);
       reply = done.reply;
       focus = done.focus;
       ok = true;

@@ -1643,6 +1643,17 @@ export async function rewriteCanvasBoard(userId: string, sessionId: string, sequ
   return progressiveBeat(sessionId, sequence);
 }
 
+/**
+ * A board the teacher added in the studio chat (lib/teach/lessonChat.ts): its plan entry is already in the session at
+ * `sequence`; it is written fresh (no earlier board at that place is reused), with the teacher's words as feedback.
+ */
+export async function writeNewCanvasBoard(userId: string, sessionId: string, sequence: number, feedback: string[]): Promise<ProgressiveBeatDoc | null> {
+  const session = await requiredSession(userId, sessionId);
+  if (session.boardEngine !== "canvas") throw new Error("Only lessons made on the lesson board can be edited.");
+  await generateCanvasBoard(session, sequence, 1, null, undefined, { feedback });
+  return progressiveBeat(sessionId, sequence);
+}
+
 async function maybeFinalize(userId: string, sessionId: string): Promise<void> {
   const session = await requiredSession(userId, sessionId);
   if (session.status === "complete" || session.status === "failed" || session.plan.length === 0) return;

@@ -12,7 +12,8 @@ import type { SlideLine } from "@/lib/teach/slidesRules";
 
 type Page = { image: string; text: string; lines: SlideLine[]; aspect: number };
 const WIDTH = 1600;
-const MAX = 40;
+/** The most slides one narrated lesson takes (owner 2026-12-10: "20 is far too few, about 50"). */
+const MAX = 50;
 // pdf.js is loaded from the site (public/pdfjs), not bundled: the PDF reader's copy.
 const load = new Function("u", "return import(u)") as (u: string) => Promise<{ getDocument: (o: { data: Uint8Array }) => { promise: Promise<PdfDoc> }; GlobalWorkerOptions: { workerSrc: string } }>;
 type PdfItem = { str: string; transform: number[]; width: number };
@@ -37,11 +38,15 @@ function linesOf(items: PdfItem[], vp: { width: number; height: number; scale: n
   return out.slice(0, 120).map((l) => ({ t: l.t.trim(), x: l.x / vp.width, y: l.y / vp.height, w: (l.r - l.x) / vp.width, h: (l.b - l.y) / vp.height }));
 }
 
+/** How many pages the last PDF had (a longer deck is cut to MAX, and the teacher is told). */
+let lastTotal = 0;
+
 async function pdfPages(file: File, onProgress: (n: number, of: number) => void): Promise<Page[]> {
   const lib = await load("/pdfjs/pdf.min.mjs");
   lib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
   const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
   const out: Page[] = [];
+  lastTotal = doc.numPages;
   for (let n = 1; n <= Math.min(doc.numPages, MAX); n++) {
     onProgress(n, Math.min(doc.numPages, MAX));
     const page = await doc.getPage(n);
@@ -80,6 +85,7 @@ export function SlidesDialog({ onClose, initialFile }: { onClose: () => void; in
   const [fidelity, setFidelity] = useState<"strict" | "reference">("strict");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [cut, setCut] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const pick = async (files: File[]) => {
@@ -91,6 +97,7 @@ export function SlidesDialog({ onClose, initialFile }: { onClose: () => void; in
       setBusy("Reading your slides…");
       const got = /\.pdf$/i.test(f.name) || f.type === "application/pdf" ? await pdfPages(f, (n, of) => setBusy(`Reading slide ${n} of ${of}…`)) : await photoPages(files.filter((x) => x.type.startsWith("image/")));
       if (!got.length) throw new Error("No slides were found in that file.");
+      setCut(/\.pdf$/i.test(f.name) || f.type === "application/pdf" ? Math.max(0, lastTotal - got.length) : Math.max(0, files.length - got.length));
       setPages(got);
       setTitle((t) => t || f.name.replace(/\.[a-z0-9]+$/i, "").replace(/[_-]+/g, " ").slice(0, 120));
     } catch (e) {
@@ -147,6 +154,7 @@ export function SlidesDialog({ onClose, initialFile }: { onClose: () => void; in
               {pages.length > 12 && <span className="self-center px-2 text-[0.8rem] text-[var(--text-muted)]">+{pages.length - 12} more</span>}
             </div>
             <p className="mt-1 text-[0.8rem] text-[var(--text-muted)]">{pages.length} slide{pages.length === 1 ? "" : "s"}</p>
+            {cut > 0 && <p role="status" className="mt-1 rounded-lg bg-[var(--warning-soft)] px-2.5 py-1.5 text-[0.8rem]" data-slides-cut="">Only the first {MAX} slides are used ({cut} more left out). Split the deck into parts of {MAX} to narrate the rest.</p>}
             <label className="mt-3 block text-[0.85rem] font-semibold">Lesson title<input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={160} className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--page)] px-3 py-2 text-[0.95rem] outline-none focus:border-[var(--accent)]" /></label>
             <div className="mt-3 flex flex-col gap-2" role="radiogroup" aria-label="How Aria explains them">
               <button type="button" role="radio" aria-checked={fidelity === "strict"} onClick={() => setFidelity("strict")} className={radio(fidelity === "strict")}><span className="text-[0.9rem] font-semibold">Only what is on my slides</span></button>

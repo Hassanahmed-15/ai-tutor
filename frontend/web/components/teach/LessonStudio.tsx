@@ -280,8 +280,8 @@ export function LessonStudio({ id }: { id: string }) {
             </ol>
             {isCopy ? (
               <p className="flex items-start gap-2 border-t border-[var(--border)] px-4 py-3 text-[0.82rem] text-[var(--text-muted)]" data-studio-copy-note=""><BookCopy size={14} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />{lesson?.copiedFrom?.teacherName}&apos;s lesson from your school library. Its boards stay as they made them; your students&apos; numbers are yours.</p>
-            ) : lesson?.slides ? (
-              <SlidesChatBox lesson={lesson} open={selected} draft={draft} setDraft={setDraft} onSend={() => void send()} sending={sending} error={error} />
+            ) : lesson && (lesson.slides || snap?.complete) ? (
+              <SlidesChatBox lesson={lesson} unit={lesson.slides ? "slide" : "board"} open={selected} draft={draft} setDraft={setDraft} onSend={() => void send()} sending={sending} error={error} />
             ) : (
             <div className="border-t border-[var(--border)] px-3 pb-3 pt-2">
               <History lesson={lesson} />
@@ -339,17 +339,19 @@ function History({ lesson }: { lesson?: TeachLesson }) {
  * answers; anything about the open slide or the whole deck — say it differently, leave something out, add a slide in
  * the same design, change what a slide shows, take one out, move one (lib/teach/slideChat.ts).
  */
-function SlidesChatBox({ lesson, open, draft, setDraft, onSend, sending, error }: { lesson: TeachLesson; open: number; draft: string; setDraft: (v: string) => void; onSend: () => void; sending: boolean; error: string | null }) {
+function SlidesChatBox({ lesson, unit, open, draft, setDraft, onSend, sending, error }: { lesson: TeachLesson; /** What the lesson is made of: the teacher's slides, or Aria's boards. */ unit: "slide" | "board"; open: number; draft: string; setDraft: (v: string) => void; onSend: () => void; sending: boolean; error: string | null }) {
   const thread = lesson.edits.slice(-12);
   const busy = thread.some((e) => e.status === "running");
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [thread.length, busy]);
-  const ideas = [`Don't explain the picture on slide ${open + 1}`, `Make slide ${open + 1} simpler`, `Add a slide after slide ${open + 1} about `];
+  const ideas = unit === "slide"
+    ? [`Don't explain the picture on slide ${open + 1}`, `Make slide ${open + 1} simpler`, `Add a slide after slide ${open + 1} about `]
+    : [`Add an everyday example to board ${open + 1}`, `Change the picture on board ${open + 1} to `, `Add a board after board ${open + 1} about `];
   return (
     <div className="flex max-h-[52%] min-h-[180px] flex-col border-t border-[var(--border)]" data-slides-chat="">
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-2.5">
         {!thread.length && (
-          <p className="flex items-start gap-2 px-1 pb-2 text-[0.82rem] text-[var(--text-muted)]"><Sparkles size={14} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />Tell Aria what to change: what she says on a slide, what to leave out, new slides in your deck&apos;s design, the order.</p>
+          <p className="flex items-start gap-2 px-1 pb-2 text-[0.82rem] text-[var(--text-muted)]"><Sparkles size={14} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />{unit === "slide" ? <>Tell Aria what to change: what she says on a slide, what to leave out, new slides in your deck&apos;s design, the order.</> : <>Tell Aria what to change: what she says on a board, its picture, new boards, what to leave out, the order.</>}</p>
         )}
         <ul className="flex flex-col gap-2 pb-2">
           {thread.map((e) => (
@@ -358,7 +360,7 @@ function SlidesChatBox({ lesson, open, draft, setDraft, onSend, sending, error }
               <div className="flex max-w-[92%] items-start gap-2">
                 <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)]"><Sparkles size={12} aria-hidden="true" /></span>
                 {e.status === "running" ? (
-                  <p className="flex items-center gap-1.5 text-[0.84rem] text-[var(--text-muted)]"><Loader2 size={13} className="animate-spin" aria-hidden="true" /> Working on it… a new slide takes about a minute.</p>
+                  <p className="flex items-center gap-1.5 text-[0.84rem] text-[var(--text-muted)]"><Loader2 size={13} className="animate-spin" aria-hidden="true" /> Working on it… {unit === "slide" ? "a new slide takes about a minute" : "a new or redrawn board takes a few minutes, like when the lesson was made"}.</p>
                 ) : e.ok ? (
                   <p className="text-[0.86rem] leading-snug" data-chat-reply="">{e.reply ?? "Done."}</p>
                 ) : (
@@ -378,7 +380,7 @@ function SlidesChatBox({ lesson, open, draft, setDraft, onSend, sending, error }
         )}
         {error && <p role="alert" className="mb-2 flex items-center gap-2 text-[0.82rem] text-[var(--danger)]"><RotateCcw size={13} aria-hidden="true" />{error}</p>}
         <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--page)] px-3 pb-2 pt-2 focus-within:border-[var(--accent)]">
-          <label htmlFor="studio-box" className="text-[0.74rem] font-semibold text-[var(--text-muted)]">Ask Aria · slide {open + 1} is open</label>
+          <label htmlFor="studio-box" className="text-[0.74rem] font-semibold text-[var(--text-muted)]">Ask Aria · {unit} {open + 1} is open</label>
           <textarea
             id="studio-box"
             rows={2}
@@ -386,7 +388,7 @@ function SlidesChatBox({ lesson, open, draft, setDraft, onSend, sending, error }
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!busy) onSend(); } }}
             disabled={busy}
-            placeholder="e.g. add a slide after this one on our prices, in the same design"
+            placeholder={unit === "slide" ? "e.g. add a slide after this one on our prices, in the same design" : "e.g. add a board after this one with a worked example"}
             className="mt-1 block w-full resize-none bg-transparent text-[0.92rem] leading-[1.45] outline-none placeholder:text-[var(--text-faint)] disabled:opacity-50"
             data-slides-chat-input=""
           />
