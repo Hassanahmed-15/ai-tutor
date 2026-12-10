@@ -33,12 +33,12 @@ export const DOCUMENT_LIMITS = {
 } as const;
 
 /**
- * TEACHERS' LIMITS (owner 2026-12-10: "20 pages is far too few — about 50, for teachers only for now"). A teacher's
+ * TEACHERS' LIMITS (owner 2026-12-10: "20 pages is far too few — about 50, for teachers only for now"; then "make it 60"). A teacher's
  * lesson is planned from a section-by-section digest of the whole file (lib/planner/attachments.ts digestOf) and each
  * board is written from its own pages in full (lib/progressiveLectureWorker.ts sourceContext), so a longer file keeps
  * its context; the student app keeps DOCUMENT_LIMITS.
  */
-export const TEACHER_DOCUMENT_LIMITS = { MAX_PAGES: 50, MAX_PDF_TEXT_CHARS: 100_000 } as const;
+export const TEACHER_DOCUMENT_LIMITS = { MAX_PAGES: 60, MAX_PDF_TEXT_CHARS: 120_000 } as const;
 
 /** The page and text limits for one upload: a teacher's, or everyone else's. */
 export const limitsFor = (teacher: boolean) => (teacher ? TEACHER_DOCUMENT_LIMITS : { MAX_PAGES: DOCUMENT_LIMITS.MAX_PAGES, MAX_PDF_TEXT_CHARS: DOCUMENT_LIMITS.MAX_PDF_TEXT_CHARS });

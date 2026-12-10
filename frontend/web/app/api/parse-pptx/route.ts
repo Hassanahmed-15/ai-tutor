@@ -564,7 +564,7 @@ export async function POST(req: NextRequest) {
    */
   // A teacher's deck read by the planning chat (app/api/planner/attach, an in-process request) may be longer.
   const internal = new URL(req.url).host === "planner.local";
-  const limit = internal && Number(req.headers.get("x-teach-max-pages")) > 0 ? Math.min(50, Number(req.headers.get("x-teach-max-pages"))) : undefined;
+  const limit = internal && Number(req.headers.get("x-teach-max-pages")) > 0 ? Math.min(60, Number(req.headers.get("x-teach-max-pages"))) : undefined;
   if (exceedsPageLimit(slideFiles.length, limit)) {
     return NextResponse.json({ error: tooManyPagesMessage(slideFiles.length, "slide", limit) }, { status: 413 });
   }

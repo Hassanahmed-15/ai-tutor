@@ -12,8 +12,8 @@ import type { SlideLine } from "@/lib/teach/slidesRules";
 
 type Page = { image: string; text: string; lines: SlideLine[]; aspect: number };
 const WIDTH = 1600;
-/** The most slides one narrated lesson takes (owner 2026-12-10: "20 is far too few, about 50"). */
-const MAX = 50;
+/** The most slides one narrated lesson takes (owner 2026-12-10: "20 is far too few, about 50" — then 60). */
+const MAX = 60;
 // pdf.js is loaded from the site (public/pdfjs), not bundled: the PDF reader's copy.
 const load = new Function("u", "return import(u)") as (u: string) => Promise<{ getDocument: (o: { data: Uint8Array }) => { promise: Promise<PdfDoc> }; GlobalWorkerOptions: { workerSrc: string } }>;
 type PdfItem = { str: string; transform: number[]; width: number };
