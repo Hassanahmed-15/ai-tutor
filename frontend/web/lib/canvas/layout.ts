@@ -20,7 +20,7 @@ import { recordFigureCut } from "../figures/cuts";
 import { trimToFit } from "../text/fit";
 import { COURSE_FONT_WIDTH } from "../anim/boardFont";
 import { mathsMentionAt, mentionAt, pictureOf, talkable } from "./pictureTalk";
-import { isCourseBoard } from "./lessonSubject";
+import { inHand, isCourseBoard } from "./lessonSubject";
 import { fitText } from "./renderFit";
 import { partBodies, shapeBoxes } from "../figures/bounds";
 import { figureComponent } from "../figures/registry";
@@ -310,7 +310,8 @@ export function layoutPanel(given: CanvasBoardSpec): PanelLayout {
   // A course board has its own look (above); a written course board (Aria's notes, no picture) is its
   // lines as numbered notes, in two columns.
   const course = isCourseBoard(given);
-  const W = course ? COURSE_FONT_WIDTH : 1;
+  // Text is measured in the font it is drawn in: the course hand runs narrower (lib/anim/boardFont.ts).
+  const W = inHand(given) ? COURSE_FONT_WIDTH : 1;
   const written = course && sketched.stage.kind === "sketch" && sketched.stage.items.length > 0 && sketched.stage.items.every((it) => it.type === "text");
   const spec: CanvasBoardSpec = written && sketched.stage.kind === "sketch"
     ? { ...sketched, notes: [...sketched.notes, ...sketched.stage.items.map((it) => ({ id: it.id, text: (it as Extract<SketchItem, { type: "text" }>).text, s: it.s }))], stage: { kind: "sketch", items: [] } }

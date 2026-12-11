@@ -13,7 +13,7 @@ import "katex/dist/katex.min.css";
 import { evalExpr } from "@/lib/canvas/expr";
 import { arcKeyframes, arrowHead, centreLine, quadPoints, roughEllipse, roughRect, taperedStroke } from "@/lib/canvas/ink";
 import { codeScrollTop, fitValue, graphPoint, INK, textWidth, wrap, type Mark, type PanelLayout, type Pt, type Rect } from "@/lib/canvas/layout";
-import { isCourseBoard } from "@/lib/canvas/lessonSubject";
+import { inHand, isCourseBoard } from "@/lib/canvas/lessonSubject";
 import { pictureOf } from "@/lib/canvas/pictureTalk";
 import { edgeBends, edgeCurve, edgeDetour, edgeKey } from "@/lib/canvas/structure";
 import { PANEL_H, PANEL_W, type BoardTemplate, type CanvasBoardSpec, type GraphStage } from "@/lib/canvas/types";
@@ -110,7 +110,7 @@ export function CanvasPanel({ layout, spec, shownThrough, sentenceProgress, live
   const headingW = layout.targets.heading?.w ?? 200;
   return (
     <InkDrawing.Provider value={live && !reducedMotion}>
-    <g data-board-template={spec.template?.kind} className={`${live && !reducedMotion ? "cv-live" : "cv-settled"}${spot ? " cv-spot" : ""}${recap && pencil && !reducedMotion ? " cv-recap" : ""}${isCourseBoard(spec) ? " cv-course" : ""}`} style={isCourseBoard(spec) ? { fontFamily: COURSE_FONT_STACK } : undefined}>
+    <g data-board-template={spec.template?.kind} className={`${live && !reducedMotion ? "cv-live" : "cv-settled"}${spot ? " cv-spot" : ""}${recap && pencil && !reducedMotion ? " cv-recap" : ""}${isCourseBoard(spec) ? " cv-course" : ""}`} style={inHand(spec) ? { fontFamily: COURSE_FONT_STACK } : undefined}>
       <g className="cv-lift">
         {/* The shadow is a picture baked once (LessonCanvas paperShadow): a live blur filter under
             every board was re-blurred on every frame of a camera flight, and the flights stuttered. */}

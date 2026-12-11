@@ -681,6 +681,11 @@ export type CanvasBoardSpec = {
    * Absent on boards saved before 2026-10-26: then a board with a `subject` was taken as a course board.
    */
   course?: boolean;
+  /**
+   * Written in the course hand (Patrick Hand) though not a course board: a typed lecture's board, as typed lectures
+   * were while they ran as course lessons (owner, 2026-12-11). The font only, none of the course look's other parts.
+   */
+  hand?: boolean;
   /** A short refresher of a prerequisite, before the topic proper (lib/knowledge). */
   refresher?: boolean;
   /** A planned rich visual could not be produced, so the student sees a simpler grounded diagram. */

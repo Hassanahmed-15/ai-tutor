@@ -23,7 +23,7 @@ import { gradeRules, readingGrade } from "../studentCard";
 import { layoutPanel } from "./layout";
 import { canvasBeatId, connectToEarlier } from "./connect";
 import { repairCues } from "./cueRepair";
-import { compactLadder, referenceCsLesson, withLearnerStatuses, canvasBoardCount, canvasBoardDurationMs, canvasPlanRequest, canvasPolicy, canvasRefresherAllowed, curriculumDocumentOf, documentExtraBoards, promptTaughtLikeCourse, referenceDocumentOf, strictDocumentOf, videoDocumentOf } from "./lessonRequest";
+import { compactLadder, referenceCsLesson, withLearnerStatuses, canvasBoardCount, canvasBoardDurationMs, canvasPlanRequest, canvasPolicy, canvasRefresherAllowed, curriculumDocumentOf, documentExtraBoards, promptTaughtLikeCourse, referenceDocumentOf, typedBoardInHand, strictDocumentOf, videoDocumentOf } from "./lessonRequest";
 import { codeSentenceBlocks, groundSourcePlan, strictBoardLines, ungroundedInPlan, videoBoardLines, videoParts } from "./sourceLessons";
 import { dropEchoedSentences } from "./echoes";
 import { assignListings, documentBoardLines, documentListings, documentSections, extraBoardsForListings, faithfulCodeLines, inPageOrder, listingGaps, listingsAsked, listingsLeftOut, listingText, overlongCodeBoards, splitListing, substantivePages, uncoveredKeyBlocks, uncoveredPages, type DocumentListing } from "./documentContext";
@@ -1006,6 +1006,8 @@ export async function writeCanvasBoard(args: {
   // knows a course board by its own mark — a typed or PDF lecture's judged subject is on its boards too.
   if (beat.subject) spec.subject = beat.subject;
   spec.course = beat.course === true;
+  // A typed lecture's board is written in the course hand, as it was while typed prompts ran as courses (lessonRequest.ts).
+  if (!spec.course && (args.typedPrompt ?? (!args.document && !args.strictSource)) && !args.referenceCs && typedBoardInHand(args.topic, args.subjectDomain, beat.subject)) spec.hand = true;
   // The marker writes a typed CS lesson's boards (LessonCanvas), whatever words its headings use.
   if (domain === "cs") spec.subjectDomain = domain;
 
