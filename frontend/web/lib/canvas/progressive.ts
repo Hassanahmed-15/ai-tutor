@@ -498,6 +498,8 @@ export async function planCanvasLecture(asked: ProgressiveLectureInput, knowledg
           plan = { ...plan, beats };
           console.log(`[canvas] introduction (${Math.round((Date.now() - startedIntro) / 1000)}s, $${intro.costUsd.toFixed(4)}): ${intro.log}`);
         }
+        // Every sentence Aria says has at least its key words on the board (lib/canvas/generate.ts keyWordsForBareSentences).
+        if (visualMode === "prompt" && !likeCourse && input.mode === "standard") for (const b of plan.beats) b.keyWordsEverySentence = true;
         // THE WORDING IS POLISHED (polishBoards below). A COURSE LESSON polishes only the boards it waits for
         // before it starts; each later board is polished when it is written, while earlier ones play
         // (owner, 2026-11-09: planning took 2¼ minutes of a 5-minute wait). The same checks run on every board.

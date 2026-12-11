@@ -713,6 +713,8 @@ export type CanvasPlanBeat = {
   id: string;
   /** A course lesson's board (set by the visual policy): its pictures are drawn by gpt-image-2 (lib/canvas/courseFigures.ts). */
   course?: boolean;
+  /** A typed lecture's board in the standard look: every sentence Aria says gets at least its key words written (lib/canvas/generate.ts keyWordsForBareSentences). */
+  keyWordsEverySentence?: boolean;
   /** A course lesson's subject, decided once from its course (lib/canvas/lessonSubject.ts); absent elsewhere. */
   subject?: import("./lessonSubject").LessonSubject;
   /** A course working board with a gpt-image-2 picture beside its lines, where a code figure stood (lib/canvas/courseFigures.ts). */

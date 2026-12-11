@@ -1198,15 +1198,61 @@ function replaceStrings(value: unknown, replacements: Map<string, string>): void
 
 /** The longest phrase the notes column writes (two lines of the column). */
 export const SPOKEN_NOTE_MAX = 34;
+
+const KEY_WORDS_PROMPT = `You make sure EVERY KEY WORD a teacher says is written on the board. You get one board's sentences, numbered from 0, each with what is already written for it. A key word is a term, name, number, quantity, example, formula or result the student should remember. For each sentence, find the key words it says that are NOT already written (in its notes, or anywhere on the board), and write notes that cover them: at most 2 notes per sentence, each at most ${SPOKEN_NOTE_MAX} characters, a phrase not a sentence, in the sentence's OWN words ("training data: model learns", "test error ≫ training error", "Lahore traffic photos"). Never a word the sentence does not say; never repeat what is written. Each note must mean on its own what the sentence means: keep its "not", "no" or "instead" ("not perfect words", "describe it, don't stop") — never a bare fragment that reads the other way ("perfect words", "stopping for a long time"). A question Aria asks the student gets no note that answers it (write its key words, never the answer); the answer goes on the sentence that gives it. A sentence whose key words are all written, or that has nothing to remember ("Let's look at this next.", "Pause and think.", "This part is new, so I will build it from scratch."), gets no note. Return JSON only: {"notes": [{"s": number, "text": string}]}.`;
+
+/**
+ * EVERY KEY WORD ARIA SAYS IS ON THE BOARD (owner, 2026-12-11: "what aria is speaking at least key words should be
+ * there", then "every key word should be on the board"). The planner writes a phrase for about 7 in 10 sentences,
+ * and the reading-level rewrite then splits sentences (6 became 9 or 12 on an overfitting lecture) while the phrases
+ * stay on the first half, so a third of what she said had nothing written, and a written sentence often kept only
+ * one of its terms. A typed lecture's board in the standard look (`keyWordsEverySentence`, set in
+ * lib/canvas/progressive.ts) gets one small call adding notes for every key word said and not yet written.
+ */
+async function keyWordsForBareSentences(openai: OpenAI, beat: CanvasPlanBeat, clock: Clock): Promise<{ notes: Array<{ s: number; text: string }>; costUsd: number } | null> {
+  if (!beat.keyWordsEverySentence || beat.course || beat.stage === "exam" || process.env.CANVAS_KEY_WORDS === "off") return null;
+  // A board whose template writes its own words (the opener's title, a key idea, a quote…) keeps them.
+  if (beat.boardTemplate && beat.boardTemplate.kind !== "drawn" && beat.boardTemplate.kind !== "drawn-on") return null;
+  const sentences = canvasSentences(beat.script);
+  if (!sentences.length || clock.left() < 25_000) return null;
+  // Read where the notes will stand: anchorNotes moves a planned note to the sentence that says its words (an
+  // overfitting test, 2026-12-11: 4 notes for 4 sentences, two of them left bare by the move).
+  const anchored = anchorNotes((beat.boardNotes ?? []).map((n, i) => ({ id: `p${i}`, text: n.text, s: n.s })), beat.script);
+  const drawn = [...new Set([...(beat.requiredVisual?.mustShow ?? []), ...(beat.objects ?? []).map((o) => (typeof o === "string" ? o : (o as { name?: string }).name ?? ""))].filter(Boolean))];
+  const user = [
+    `Board: ${beat.title}`,
+    drawn.length ? `Also on the board (its diagram): ${drawn.join("; ")}` : "",
+    ...sentences.map((x, i) => `${i}. ${x}\n   written: ${anchored.filter((n) => n.s === i).map((n) => `"${n.text}"`).join(", ") || "(nothing)"}`),
+  ].filter(Boolean).join("\n");
+  const { json, costUsd } = await bounded(jsonCall(openai, PLAN_MODEL, KEY_WORDS_PROMPT, user, 2500), 25_000, "key words");
+  const raw = (json as { notes?: unknown }).notes;
+  const flat = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const written = new Set(anchored.map((n) => flat(n.text)));
+  const perSentence = new Map<number, number>();
+  const notes = (Array.isArray(raw) ? raw : []).flatMap((n) => {
+    const s = (n as { s?: unknown }).s;
+    const text = typeof (n as { text?: unknown }).text === "string" ? ((n as { text: string }).text).replace(/\s+/g, " ").trim() : "";
+    if (typeof s !== "number" || !Number.isInteger(s) || s < 0 || s >= sentences.length || !text || written.has(flat(text))) return [];
+    const count = perSentence.get(s) ?? 0;
+    if (count >= 2) return [];
+    perSentence.set(s, count + 1);
+    written.add(flat(text));
+    return [{ s, text: text.length <= SPOKEN_NOTE_MAX ? text : trimToFit(text, SPOKEN_NOTE_MAX) }];
+  });
+  return { notes, costUsd };
+}
 /**
  * The board's notes are what Aria says, sentence by sentence (lib/canvas/plan.ts boardNotes): each
  * appears on exactly its sentence, so the student reads what they hear. A phrase over the column's
  * room is rewritten to fit, never cut.
  */
 async function spokenNotes(openai: OpenAI, beat: CanvasPlanBeat, clock: Clock): Promise<{ notes: CanvasBoardSpec["notes"]; costUsd: number }> {
-  const planned = beat.boardNotes ?? [];
-  if (!planned.length) return { notes: [], costUsd: 0 };
   let costUsd = 0;
+  const filled = await keyWordsForBareSentences(openai, beat, clock).catch((error: Error) => { console.warn(`[canvas] ${beat.id}: key words skipped — ${error.message}`); return null; });
+  if (filled?.notes.length) console.log(`[canvas] ${beat.id}: key words written for ${filled.notes.length} sentence(s) that had none`);
+  costUsd += filled?.costUsd ?? 0;
+  const planned = [...(beat.boardNotes ?? []), ...(filled?.notes ?? [])].sort((a, b) => a.s - b.s);
+  if (!planned.length) return { notes: [], costUsd };
   const long = planned.filter((n) => n.text.length > SPOKEN_NOTE_MAX).map((n) => ({ text: n.text, max: SPOKEN_NOTE_MAX }));
   let fitted = new Map<string, string>();
   if (long.length && clock.left() > 20_000) {
