@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { randomBytes } from "node:crypto";
 import { caller } from "@/lib/teach/server";
 import { saveLesson, teacherProfile } from "@/lib/teach/store";
-import { keepSlideImage, makeSlides, saveSlidesDoc, type SlidesDoc } from "@/lib/teach/slides";
+import { keepSlideImage, makeSlides, saveSlidesDoc, slideImageName, type SlidesDoc } from "@/lib/teach/slides";
+import { loadCanvasImage } from "@/lib/canvas/store";
 import { lessonVoiceKey } from "@/lib/teach/types";
 import type { SlideLine } from "@/lib/teach/slidesRules";
 import { withSpendScope } from "@/lib/spend/scope";
@@ -25,11 +26,18 @@ export async function POST(req: Request) {
   if (!me) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
   const profile = await teacherProfile(me.id);
   if (!profile) return NextResponse.json({ error: "Set up Teacher mode first." }, { status: 409 });
-  const body = (await req.json().catch(() => null)) as { title?: unknown; fidelity?: unknown; pages?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as { id?: unknown; title?: unknown; fidelity?: unknown; pages?: unknown } | null;
+  // SENT AHEAD (POST /api/teach/slides/pages): the pictures are already kept under this deck's id, a few at a time — a
+  // big deck in one request broke on the way (owner 2026-12-12). Each page here then carries only its words and places.
+  const sentAhead = typeof body?.id === "string" && /^sl-[0-9a-f]{24}$/.test(body.id) ? body.id : null;
   const raw = Array.isArray(body?.pages) ? body!.pages.slice(0, MAX_SLIDES) : [];
+  const kept = sentAhead
+    ? await Promise.all(raw.map(async (_, i) => { const b = await loadCanvasImage(me.id, slideImageName(sentAhead, i + 1)); return b ? `data:image/jpeg;base64,${b.toString("base64")}` : null; }))
+    : [];
+  if (sentAhead && kept.some((k) => !k)) return NextResponse.json({ error: `${kept.filter((k) => !k).length} of your slides did not arrive. Please try again.` }, { status: 400 });
   const pages = raw.flatMap((p, i) => {
     if (!p || typeof p !== "object") return [];
-    const x = p as Record<string, unknown>;
+    const x = (sentAhead ? { ...(p as Record<string, unknown>), image: kept[i] } : p) as Record<string, unknown>;
     if (typeof x.image !== "string" || !x.image.startsWith("data:image/jpeg;base64,") || x.image.length > 4_000_000) return [];
     const lines = (Array.isArray(x.lines) ? x.lines : []).slice(0, 120).flatMap((l): SlideLine[] => {
       if (!l || typeof l !== "object") return [];
@@ -43,10 +51,10 @@ export async function POST(req: Request) {
   if (!pages.length) return NextResponse.json({ error: "Add your slides (a PDF, or photos of them)." }, { status: 400 });
   const title = (typeof body?.title === "string" && body.title.trim().slice(0, 160)) || pages[0].lines[0]?.t?.slice(0, 120) || "My slides";
   const fidelity: SlidesDoc["fidelity"] = body?.fidelity === "reference" ? "reference" : "strict";
-  const id = `sl-${randomBytes(12).toString("hex")}`;
+  const id = sentAhead ?? `sl-${randomBytes(12).toString("hex")}`;
   const now = new Date().toISOString();
   // The slides are kept as they are, in the teacher's picture store (served to students through their link).
-  const names = await Promise.all(pages.map((p) => keepSlideImage(me.id, id, p.n, p.image)));
+  const names = sentAhead ? pages.map((p) => slideImageName(id, p.n)) : await Promise.all(pages.map((p) => keepSlideImage(me.id, id, p.n, p.image)));
   const voice = lessonVoiceKey(profile) ?? undefined;
   const doc: SlidesDoc = {
     id, teacherId: me.id, title, fidelity, ...(voice ? { voice } : {}), status: "making",

@@ -8,7 +8,10 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { CheckCircle2, ClipboardList, GraduationCap, Loader2, Play, Volume2 } from "lucide-react";
+import { ArrowLeft, CheckCircle2, ClipboardList, Loader2, Play, Volume2, X } from "lucide-react";
+import { AuthScreen } from "@/components/auth/AuthScreen";
+import { LessonCover } from "@/components/teach/LessonCover";
+import { coverBoard, lessonMinutes, lessonUnit } from "@/lib/teach/covers";
 import { LessonPlayer } from "@/components/LessonPlayer";
 import { ExamPaper, type Pages } from "@/components/practice/ExamPaper";
 import { ExamResults } from "@/components/practice/ExamResults";
@@ -151,38 +154,100 @@ export function SharedLesson({ shareId }: { shareId: string }) {
 
   const handedIn = Boolean(status);
   const exerciseLine = !ex ? null : !handedIn ? `${ex.questions.length} question${ex.questions.length === 1 ? "" : "s"} from ${lesson.teacherName}` : status === "released" ? "Marked: see how you did" : status === "marking" ? "Handed in: Aria is marking it" : `Handed in: ${lesson.teacherName} will mark it`;
+  const finished = phase === "done" || phase === "handed-in";
   return (
-    <main className="grid min-h-[100dvh] place-items-center bg-[var(--page)] px-5 text-[var(--text)]" data-shared-lesson={phase}>
-      <div className="w-full max-w-[520px] rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-7 text-center">
-        {lesson.own && <p className="mb-4 rounded-xl bg-[var(--accent-soft)] px-3 py-2 text-[0.85rem]">Preview: this is what your students see. Your own views are not counted.</p>}
-        {phase === "done" || phase === "handed-in" ? <CheckCircle2 size={34} className="mx-auto text-[var(--accent)]" aria-hidden="true" /> : <GraduationCap size={34} className="mx-auto text-[var(--accent)]" aria-hidden="true" />}
-        <p className="mt-3 text-[0.9rem] text-[var(--text-muted)]">{phase === "handed-in" ? "Handed in!" : phase === "done" ? "Well done! You watched" : `${lesson.teacherName} shared a lesson with you`}</p>
-        <h1 className="mt-1 text-[1.7rem] font-bold leading-tight">{lesson.title}</h1>
-        <p className="mt-2 text-[0.9rem] text-[var(--text-muted)]">{lesson.beats.length} boards · taught by {lesson.teacherName}</p>
-        <div className="mt-6 flex flex-col gap-2">
-          {phase === "intro" ? (
-            <button type="button" onClick={() => setPhase("watching")} className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[var(--accent)] py-3 text-[1rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)]" data-shared-start="">
-              <Play size={17} aria-hidden="true" /> Start the lesson
+    <LessonCover
+      phase={phase}
+      title={lesson.title}
+      teacherName={lesson.teacherName}
+      boards={lesson.beats.length}
+      unit={lessonUnit(lesson.beats)}
+      minutes={lessonMinutes(lesson.beats)}
+      questions={ex?.questions.length ?? 0}
+      hero={coverBoard(lesson.beats)}
+      preview={lesson.own}
+      onPlay={() => setPhase("watching")}
+      playLabel={finished ? "Watch the lesson again" : "Start the lesson"}
+      line={phase === "handed-in" ? <><CheckCircle2 size={15} className="mr-1 inline text-[var(--accent)]" aria-hidden="true" />Handed in!</> : phase === "done" ? <><CheckCircle2 size={15} className="mr-1 inline text-[var(--accent)]" aria-hidden="true" />Well done, you watched it all</> : <><b className="font-semibold text-[var(--text)]">{lesson.teacherName}</b> shared a lesson with you</>}
+    >
+      {phase === "intro" ? (
+        <button type="button" onClick={() => setPhase("watching")} className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[var(--accent)] py-3.5 text-[1.02rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)]" data-shared-start="">
+          <Play size={17} aria-hidden="true" /> Start the lesson
+        </button>
+      ) : (
+        <button type="button" onClick={() => setPhase("watching")} className="rounded-full border border-[var(--border-strong)] py-3 text-[0.95rem] hover:border-[var(--accent)]">Watch it again</button>
+      )}
+      {ex && (
+        <button
+          type="button"
+          disabled={handedIn && status !== "released"}
+          onClick={async () => { if (status === "released") { if (!result) await loadResult(); setPhase("results"); } else setPhase("exercise"); }}
+          className={`inline-flex w-full items-center justify-center gap-2 rounded-full py-3.5 text-[0.98rem] font-semibold disabled:opacity-60 ${phase === "intro" ? "border border-[var(--border-strong)] hover:border-[var(--accent)]" : "bg-[var(--accent)] text-[var(--accent-on)] hover:bg-[var(--accent-hover)]"}`}
+          data-shared-exercise-open=""
+        >
+          <ClipboardList size={17} aria-hidden="true" /> {handedIn ? exerciseLine : `Do the exercise · ${exerciseLine}`}
+        </button>
+      )}
+      {fromClass && <Link href={`/c/${fromClass}`} className="mt-1 inline-flex items-center justify-center gap-1.5 text-[0.9rem] font-semibold text-[var(--accent)] underline-offset-2 hover:underline" data-shared-back-class=""><ArrowLeft size={15} aria-hidden="true" /> Back to your class</Link>}
+      {phase !== "intro" && !fromClass && <Link href="/" className="mt-1 text-center text-[0.9rem] text-[var(--text-muted)] underline-offset-2 hover:underline">Go to Aria</Link>}
+    </LessonCover>
+  );
+}
+
+/**
+ * THE LINK, SIGNED OUT (owner 2026-12-12): the same cover — the teacher's lesson, not Aria's home page — and "Sign up to
+ * start" opens the sign-up form over it. Once in (and through the first-run screens) the lesson itself opens.
+ */
+export function SharedLessonSignedOut({ shareId, onAuthenticated }: { shareId: string; onAuthenticated: () => void }) {
+  const [cover, setCover] = useState<{ title: string; teacherName: string; boards: number; unit: "slides" | "boards"; minutes: number; questions: number; hero: Beat | null } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [auth, setAuth] = useState<"signup" | "login" | null>(null);
+  useEffect(() => {
+    fetch(`/api/l/${encodeURIComponent(shareId)}/cover`, { cache: "no-store" })
+      .then(async (r) => { const d = await r.json().catch(() => null); if (!r.ok) throw new Error(d?.error || "This lesson could not be opened."); return d; })
+      .then(setCover)
+      .catch((e) => setError(e instanceof Error ? e.message : "This lesson could not be opened."));
+  }, [shareId]);
+  useEffect(() => {
+    if (!auth) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setAuth(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [auth]);
+  if (error) return <div className="grid min-h-[100dvh] place-items-center bg-[var(--page)] px-6 text-center text-[var(--text)]"><div><p role="alert" className="text-[1.05rem]">{error}</p><Link href="/" className="mt-4 inline-block text-[var(--accent)] underline">Go to Aria</Link></div></div>;
+  if (!cover) return <div className="grid min-h-[100dvh] place-items-center bg-[var(--page)]"><Loader2 className="animate-spin text-[var(--text-muted)]" aria-label="Opening the lesson" /></div>;
+  return (
+    <>
+      <LessonCover
+        phase="signed-out"
+        title={cover.title}
+        teacherName={cover.teacherName}
+        boards={cover.boards}
+        unit={cover.unit}
+        minutes={cover.minutes}
+        questions={cover.questions}
+        hero={cover.hero}
+        onPlay={() => setAuth("signup")}
+        playLabel="Sign up to start the lesson"
+        line={<><b className="font-semibold text-[var(--text)]">{cover.teacherName}</b> shared a lesson with you</>}
+      >
+        <button type="button" onClick={() => setAuth("signup")} className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[var(--accent)] py-3.5 text-[1.02rem] font-semibold text-[var(--accent-on)] hover:bg-[var(--accent-hover)]" data-shared-signup="">
+          <Play size={17} aria-hidden="true" /> Sign up to start · it&apos;s free
+        </button>
+        <button type="button" onClick={() => setAuth("login")} className="rounded-full border border-[var(--border-strong)] py-3 text-[0.95rem] hover:border-[var(--accent)]" data-shared-login="">I have an account · Log in</button>
+        <p className="mt-1 text-center text-[0.82rem] text-[var(--text-muted)]">An account lets {cover.teacherName} see that you watched it.</p>
+      </LessonCover>
+      {auth && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 px-4 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setAuth(null); }}>
+          <div role="dialog" aria-modal="true" aria-label={auth === "signup" ? "Sign up" : "Log in"} className="relative my-6 w-full max-w-[26rem] rounded-[18px] border border-[var(--hud-line)] bg-[var(--hud-bg)] px-6 pb-8 pt-10 shadow-[var(--elev-2)] sm:px-8">
+            <button type="button" data-close="" onClick={() => setAuth(null)} aria-label="Close" className="absolute right-3 top-3 grid size-9 place-items-center rounded-full text-[var(--hud-text-dim)] hover:bg-[var(--hud-surface-2)] hover:text-[var(--hud-text)]">
+              <X aria-hidden="true" size={17} />
             </button>
-          ) : (
-            <button type="button" onClick={() => setPhase("watching")} className="rounded-full border border-[var(--border-strong)] py-2.5 text-[0.95rem] hover:border-[var(--accent)]">Watch it again</button>
-          )}
-          {ex && (
-            <button
-              type="button"
-              disabled={handedIn && status !== "released"}
-              onClick={async () => { if (status === "released") { if (!result) await loadResult(); setPhase("results"); } else setPhase("exercise"); }}
-              className={`inline-flex w-full items-center justify-center gap-2 rounded-full py-3 text-[0.98rem] font-semibold disabled:opacity-60 ${phase === "intro" ? "border border-[var(--border-strong)] hover:border-[var(--accent)]" : "bg-[var(--accent)] text-[var(--accent-on)] hover:bg-[var(--accent-hover)]"}`}
-              data-shared-exercise-open=""
-            >
-              <ClipboardList size={17} aria-hidden="true" /> {handedIn ? exerciseLine : `Do the exercise · ${exerciseLine}`}
-            </button>
-          )}
-          {fromClass && <Link href={`/c/${fromClass}`} className="mt-1 text-[0.9rem] font-semibold text-[var(--accent)] underline-offset-2 hover:underline" data-shared-back-class="">Back to your class</Link>}
-          {phase !== "intro" && !fromClass && <Link href="/" className="mt-1 text-[0.9rem] text-[var(--text-muted)] underline-offset-2 hover:underline">Go to Aria</Link>}
+            <AuthScreen key={auth} embedded initialMode={auth} note={`“${cover.title}” from ${cover.teacherName} opens as soon as you're in.`} onAuthenticated={onAuthenticated} />
+          </div>
         </div>
-      </div>
-    </main>
+      )}
+    </>
   );
 }
 

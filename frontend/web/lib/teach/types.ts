@@ -54,6 +54,10 @@ export type TeachLesson = {
   copiedFrom?: { teacherName: string; shareId: string };
   /** Aria's last reading of the class's questions and results (the Insights tab), kept until something new comes in. */
   insights?: LessonInsightsAi;
+  /** Up to three of an Aria-made lesson's own pictures, for its card (GET /api/teach/lessons works them out once). */
+  covers?: string[];
+  /** The lesson's updatedAt when its covers were worked out: an edit since (a new or changed picture) works them out again. */
+  coversAt?: string;
   createdAt: string;
   updatedAt: string;
 };

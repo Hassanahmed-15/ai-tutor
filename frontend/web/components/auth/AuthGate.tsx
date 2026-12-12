@@ -94,7 +94,7 @@ export function useAuth(): AuthValue {
  * teacher its own questions). The student app ("student", the default) is exactly as it was, except that an account
  * marked as a teacher's is sent on to /teach (unless they chose "Use Aria as a student").
  */
-export function AuthGate({ children, audience = "student" }: { children: React.ReactNode; audience?: "student" | "teacher" | "link" }) {
+export function AuthGate({ children, audience = "student", signedOut }: { children: React.ReactNode; audience?: "student" | "teacher" | "link"; /** What a signed-out visitor sees instead of the front door (a shared lesson link: its own cover). */ signedOut?: (onAuthenticated: () => void) => React.ReactNode }) {
   /**
    * "disabled" and "unavailable" both render the app with no account chrome, and they are separate
    * on purpose. "disabled" means the deployment genuinely has no database and never had accounts.
@@ -249,7 +249,7 @@ export function AuthGate({ children, audience = "student" }: { children: React.R
     );
   }
   // Signed out: the front door, a home page with sign-up in a dialog over it (WelcomePage.tsx); the teacher app has its own.
-  if (state === "anon") return audience === "teacher" ? <TeacherWelcome onAuthenticated={refresh} /> : <WelcomePage onAuthenticated={refresh} />;
+  if (state === "anon") return signedOut ? <>{signedOut(refresh)}</> : audience === "teacher" ? <TeacherWelcome onAuthenticated={refresh} /> : <WelcomePage onAuthenticated={refresh} />;
   if (state === "onboarding") {
     return (
       <OnboardingScreen

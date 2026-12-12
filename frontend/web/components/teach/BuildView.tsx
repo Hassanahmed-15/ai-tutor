@@ -11,6 +11,12 @@ import { CANVAS_CSS, CanvasPanel } from "@/components/canvas/CanvasPanel";
 import { layoutPanel } from "@/lib/canvas/layout";
 import { PANEL_H, PANEL_W, type CanvasBoardSpec } from "@/lib/canvas/types";
 import type { Beat } from "@/lib/lessonContent";
+import { chalkCss } from "@/lib/canvas/theme";
+import { BOARD_FONT_FACES, BOARD_FONT_FAMILY, BOARD_FONT_STACK } from "@/lib/anim/boardFont";
+
+/** The player's own board styling (components/canvas/LessonCanvas.tsx): its font and the slate's colour swaps. Without it a
+ * still board drew paper colours with chalk ink — a cream board with faint writing (owner 2026-12-12). */
+const THUMB_CSS = BOARD_FONT_FACES.map((f) => `@font-face{font-family:"${BOARD_FONT_FAMILY}";src:url("${f.url}") format("truetype");font-weight:${f.weight};font-display:swap;}`).join("") + CANVAS_CSS + chalkCss();
 
 export type BuildCard = { index: number; title: string; state: "ready" | "making" | "waiting" | "failed"; beat?: Beat; image?: string; /** A slide drawn or changed in the studio chat. */ made?: "added" | "changed" | null };
 
@@ -20,16 +26,21 @@ function specOf(beat: Beat | undefined): CanvasBoardSpec | null {
 }
 
 /** A finished board, drawn whole and still (the board's own renderer, nothing animating). */
-function BoardThumb({ beat }: { beat: Beat }) {
+export function BoardThumb({ beat }: { beat: Beat }) {
   const spec = specOf(beat);
   if (!spec) return <div className="grid h-full place-items-center px-3 text-center text-[0.8rem] text-[var(--hud-text-dim)]">{beat.title}</div>;
   let layout: ReturnType<typeof layoutPanel> | null = null;
   try { layout = layoutPanel(spec); } catch { layout = null; }
   if (!layout) return <div className="grid h-full place-items-center px-3 text-center text-[0.8rem]">{beat.title}</div>;
   return (
-    <svg viewBox={`0 0 ${PANEL_W} ${PANEL_H}`} className="h-full w-full" aria-hidden="true">
-      <style>{CANVAS_CSS}</style>
-      <CanvasPanel layout={layout} spec={spec} shownThrough={1e6} sentenceProgress={1} live={false} reducedMotion theme="chalk" vars={{}} carryFrom={{}} />
+    <svg viewBox={`0 0 ${PANEL_W} ${PANEL_H}`} className="h-full w-full" aria-hidden="true" style={{ fontFamily: BOARD_FONT_STACK }}>
+      <style>{THUMB_CSS}</style>
+      <defs>
+        <radialGradient id="cv-slate-light" cx="45%" cy="30%" r="75%"><stop offset="0%" stopColor="#ffffff" stopOpacity={0.07} /><stop offset="100%" stopColor="#000000" stopOpacity={0.12} /></radialGradient>
+      </defs>
+      <g className="cv-chalk cv-settled">
+        <CanvasPanel layout={layout} spec={spec} shownThrough={1e6} sentenceProgress={1} live={false} reducedMotion theme="chalk" vars={{}} carryFrom={{}} />
+      </g>
     </svg>
   );
 }

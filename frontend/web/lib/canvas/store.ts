@@ -14,7 +14,8 @@ import type { Beat } from "../lessonContent";
  * and wiped on every revision, so it is never used there.
  *
  * Development: `.canvas-cache` on disk (git-ignored), one user, so the preview works without
- * storage credentials and replays cost nothing. CANVAS_STORE=blob forces blob locally.
+ * storage credentials and replays cost nothing. CANVAS_STORE=blob forces blob locally. With PUBLIC_BASE_URL set the
+ * pictures are also copied to blob (mirrorToBlob below), so lessons made here open on the live site with their pictures.
  */
 
 export type CanvasLecture = {
@@ -38,6 +39,25 @@ function blobBacked(): boolean {
   if (process.env.CANVAS_STORE === "disk") return false;
   if (process.env.CANVAS_STORE === "blob") return true;
   return process.env.NODE_ENV === "production" && blobStorageConfigured();
+}
+
+/**
+ * A computer that shares the live database (PUBLIC_BASE_URL set: lib/capture/store.ts reads and writes the live blob
+ * container for the same reason) keeps its pictures on disk AND copies each one to blob in the background, and a
+ * picture missing from disk is looked for in blob. Otherwise a lesson made on this computer opens on the live site — it
+ * reads the same lesson from the shared database — with empty picture frames and empty slide covers (owner 2026-12-12).
+ * Never in production (blobBacked there) and off with CANVAS_STORE=disk.
+ */
+function mirrorToBlob(): boolean {
+  return !blobBacked() && process.env.CANVAS_STORE !== "disk" && Boolean(process.env.PUBLIC_BASE_URL?.trim()) && blobStorageConfigured();
+}
+function mirror(blobName: string, bytes: Buffer): void {
+  if (!mirrorToBlob()) return;
+  void uploadRawBlob(blobName, bytes, bytes[0] === 0x89 && bytes[1] === 0x50 ? "image/png" : "image/jpeg").catch((e) => console.warn(`[canvas-store] copy of ${blobName} to blob failed:`, e instanceof Error ? e.message : e));
+}
+async function fromBlob(blobName: string): Promise<Buffer | null> {
+  if (!mirrorToBlob()) return null;
+  try { return await (await lectureBlobContainer()).getBlobClient(blobName).downloadToBuffer(); } catch { return null; }
 }
 
 /** Production without blob storage cannot keep a lecture past the request that made it. */
@@ -116,6 +136,7 @@ export async function saveCanvasImage(userId: string, name: string, jpeg: Buffer
   if (blobBacked()) return uploadRawBlob(imageBlob(userId, name), jpeg, "image/jpeg");
   await mkdir(path.join(CACHE_DIR, "images"), { recursive: true });
   await writeFile(path.join(CACHE_DIR, "images", `${name}.jpg`), jpeg);
+  mirror(imageBlob(userId, name), jpeg);
 }
 
 /**
@@ -128,6 +149,7 @@ export async function saveSharedCanvasImage(name: string, jpeg: Buffer): Promise
   if (blobBacked()) return uploadRawBlob(sharedImageBlob(name), jpeg, "image/jpeg");
   await mkdir(path.join(CACHE_DIR, "shared-images"), { recursive: true });
   await writeFile(path.join(CACHE_DIR, "shared-images", `${name}.jpg`), jpeg);
+  mirror(sharedImageBlob(name), jpeg);
 }
 
 export async function loadSharedCanvasImage(name: string): Promise<Buffer | null> {
@@ -138,7 +160,7 @@ export async function loadSharedCanvasImage(name: string): Promise<Buffer | null
       const container = await lectureBlobContainer();
       return await container.getBlobClient(sharedImageBlob(name)).downloadToBuffer();
     }
-    return await readFile(path.join(CACHE_DIR, "shared-images", `${name}.jpg`));
+    return await readFile(path.join(CACHE_DIR, "shared-images", `${name}.jpg`)).catch(() => fromBlob(sharedImageBlob(name)));
   } catch {
     return null;
   }
@@ -184,7 +206,7 @@ export async function loadCanvasImage(userId: string, name: string): Promise<Buf
       const container = await lectureBlobContainer();
       return await container.getBlobClient(imageBlob(userId, name)).downloadToBuffer();
     }
-    return await readFile(path.join(CACHE_DIR, "images", `${name}.jpg`));
+    return await readFile(path.join(CACHE_DIR, "images", `${name}.jpg`)).catch(() => fromBlob(imageBlob(userId, name)));
   } catch {
     return null;
   }

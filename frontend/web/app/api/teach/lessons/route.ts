@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { caller } from "@/lib/teach/server";
-import { listLessons, listViews, saveLesson, getLesson } from "@/lib/teach/store";
-import { progressiveSession } from "@/lib/progressiveLectureStore";
+import { listLessons, listViews, saveLesson, getLesson, setLessonCovers } from "@/lib/teach/store";
+import { progressiveBeats, progressiveSession } from "@/lib/progressiveLectureStore";
+import { coverPictures } from "@/lib/teach/covers";
+import type { TeachLesson } from "@/lib/teach/types";
 import { isSessionId, percentWatched } from "@/lib/teach/types";
 
 /**
@@ -14,7 +16,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const me = await caller();
   if (!me) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
-  const lessons = await listLessons(me.id);
+  const lessons = await Promise.all((await listLessons(me.id)).map((l) => withCovers(me.id, l)));
   const rows = await Promise.all(lessons.map(async (l) => {
     if (!l.shareId) return { ...l, students: 0, averagePercent: 0 };
     const views = await listViews(l.shareId).catch(() => []);
@@ -39,4 +41,17 @@ export async function POST(req: Request) {
   const title = (typeof body?.title === "string" && body.title.trim().slice(0, 160)) || session.topic;
   const lesson = await saveLesson({ id: sessionId, teacherId: me.id, kind: "lesson", title, sessionId, ...(session.voice ? { voice: session.voice } : {}), hidden: [], edits: [], createdAt: now, updatedAt: now });
   return NextResponse.json({ lesson });
+}
+
+/** An Aria-made lesson's card pictures (lib/teach/covers.ts): worked out from its boards, kept once the lesson is finished. */
+async function withCovers(teacherId: string, l: TeachLesson): Promise<TeachLesson> {
+  if ((l.covers && l.coversAt === l.updatedAt) || l.slides || l.copiedFrom) return l;
+  try {
+    const covers = coverPictures(await progressiveBeats(l.sessionId), l.hidden);
+    const session = await progressiveSession(teacherId, l.sessionId);
+    if (session?.status === "complete") void setLessonCovers(teacherId, l.id, covers, l.updatedAt).catch(() => undefined);
+    return { ...l, covers };
+  } catch {
+    return l;
+  }
 }

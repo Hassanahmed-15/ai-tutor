@@ -21,6 +21,10 @@ export function coverFan(l: Pick<LessonRow, "id" | "slides">): string[] {
   return picks.map((k) => `/api/canvas-lecture/image/slide-${l.id}-${k}`);
 }
 
+/** A card's fan: a deck's slides, or an Aria-made lesson's own pictures; none for a lesson copied from a colleague. */
+export const lessonFan = (l: Pick<LessonRow, "id" | "slides" | "copiedFrom" | "covers">): string[] | undefined =>
+  l.copiedFrom ? undefined : l.slides ? coverFan(l) : l.covers?.length ? l.covers : undefined;
+
 export function LessonCard({ lesson, onChanged }: { lesson: LessonRow; onChanged?: () => void }) {
   const [sharing, setSharing] = useState(false);
   const [assigning, setAssigning] = useState(false);
@@ -28,7 +32,7 @@ export function LessonCard({ lesson, onChanged }: { lesson: LessonRow; onChanged
   return (
     <article className="group flex min-w-0 flex-col overflow-hidden rounded-[20px] border border-[var(--border)] bg-[var(--surface)] transition hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:shadow-[var(--elev-1)]" data-teach-card={lesson.id}>
       <a href={href} className="block" aria-label={`Open ${lesson.title}`}>
-        <Cover title={lesson.title} fan={lesson.slides && !lesson.copiedFrom ? coverFan(lesson) : undefined} board={!lesson.slides} count={lesson.slides?.count} className="aspect-[16/8]">
+        <Cover title={lesson.title} fan={lessonFan(lesson)} board={!lesson.slides} count={lesson.slides?.count} className="aspect-[16/8]">
           <div className="absolute left-3 top-3 flex gap-1.5 rounded-full bg-[var(--surface)] shadow-sm">
             {lesson.copiedFrom ? <Chip tone="accent"><BookCopy size={11} aria-hidden="true" /> From {lesson.copiedFrom.teacherName}</Chip> : lesson.slides ? <Chip tone="accent"><Presentation size={11} aria-hidden="true" /> Your slides</Chip> : null}
           </div>

@@ -118,9 +118,31 @@ export function SlidesDialog({ onClose, initialFile }: { onClose: () => void; in
     setBusy("Sending your slides…");
     setError(null);
     try {
-      const res = await fetch("/api/teach/slides", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title, fidelity, pages }) });
-      const d = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(d?.error || "Your slides could not be sent.");
+      // The pictures go first, a few at a time (owner 2026-12-12: a 58-slide deck sent as one ~20 MB request "could
+      // not be sent"); each small request is tried three times. Then the lesson is made (once: a retry could narrate it twice) from the words and places alone.
+      const post = async (url: string, body: unknown, tries = 3) => {
+        for (let attempt = 0; ; attempt++) {
+          const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
+          const d = res ? await res.json().catch(() => null) : null;
+          if (res?.ok && d) return d;
+          if (attempt >= tries - 1 || (res && res.status < 500 && res.status !== 408 && res.status !== 429)) throw new Error(d?.error || "Your slides could not be sent. Check your connection and try again.");
+          await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        }
+      };
+      let id: string | undefined;
+      for (let i = 0; i < pages.length; ) {
+        const batch: Array<{ n: number; image: string }> = [];
+        let size = 0;
+        while (i < pages.length && batch.length < 12 && (batch.length === 0 || size + pages[i].image.length <= 3_000_000)) {
+          batch.push({ n: i + 1, image: pages[i].image });
+          size += pages[i].image.length;
+          i++;
+        }
+        setBusy(`Sending slide ${i} of ${pages.length}…`);
+        id = (await post("/api/teach/slides/pages", { ...(id ? { id } : {}), pages: batch })).id;
+      }
+      setBusy("Starting your lesson…");
+      const d = await post("/api/teach/slides", { id, title, fidelity, pages: pages.map(({ text, lines, aspect }) => ({ text, lines, aspect })) }, 1);
       window.location.assign(`/teach/lesson/${encodeURIComponent(d.lesson.id)}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Your slides could not be sent.");

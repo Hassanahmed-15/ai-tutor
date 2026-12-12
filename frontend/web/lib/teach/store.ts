@@ -62,6 +62,12 @@ export async function saveLesson(lesson: TeachLesson): Promise<TeachLesson> {
   return doc;
 }
 
+/** A lesson's card pictures (lib/teach/covers.ts), set on their own: not an edit, so "Edited …" and the order stay. */
+export async function setLessonCovers(teacherId: string, id: string, covers: string[], coversAt: string): Promise<void> {
+  const c = await teachContainer("teach-lessons");
+  await c.item(id, teacherId).patch([{ op: "set", path: "/covers", value: covers }, { op: "set", path: "/coversAt", value: coversAt }]);
+}
+
 export const getShare = async (shareId: string) => {
   const s = await read<Share>("teach-shares", "share", shareId);
   return s && s.kind === "share" ? strip(s) : null;
