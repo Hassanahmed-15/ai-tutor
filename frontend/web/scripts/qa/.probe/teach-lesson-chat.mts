@@ -41,6 +41,16 @@ const say = async (instruction: string, open: number) => {
 };
 const titles = async () => ((await api(`/api/progressive-lectures/${id}`)).body?.beats ?? []).map((b: { title: string }) => b.title);
 try {
+  // CHANGE=1: only "change the picture on a board" (the board drawn again with the change), then stop.
+  if (process.env.CHANGE === "1") {
+    const snapBefore = (await api(`/api/progressive-lectures/${id}`)).body?.beats?.[3];
+    const e = await say("Change the picture on board 4 so it is a clear labelled diagram showing water moving out of a plant cell placed in salt water.", 3);
+    const snapAfter = (await api(`/api/progressive-lectures/${id}`)).body?.beats?.[3];
+    const pic = (b: unknown) => JSON.stringify(b ?? {}).match(/"subject":"([^"]{0,160})/)?.[1] ?? "(none)";
+    check(e.status === "done" && JSON.stringify(snapAfter) !== JSON.stringify(snapBefore), "board 4 was drawn again with the change");
+    console.log(`  board 4 picture before: ${pic(snapBefore)}\n  board 4 picture after:  ${pic(snapAfter)}`);
+    throw new Error("__done__");
+  }
   const before = await titles();
   console.log(`  before: ${before.map((t: string, i: number) => `${i + 1}.${t.slice(0, 28)}`).join(" | ")}`);
   const e1 = await say("Add a board after board 2 with an everyday example that explains how the heart pumps blood, like a pump pushing water.", 1);
@@ -53,6 +63,8 @@ try {
   const lessonNow = (await api(`/api/teach/lessons/${id}`)).body?.lesson;
   check(e2.status === "done" && after2[1] === after1[4], `board 5 moved to 2 ("${after2[1]}")`);
   check(lessonNow?.hidden?.includes(after2.length - 1), `the last board taken out (hidden ${JSON.stringify(lessonNow?.hidden)})`);
+} catch (e) {
+  if (!(e instanceof Error && e.message === "__done__")) throw e;
 } finally {
   const all = await progressiveBeats(id).catch(() => []);
   for (const d of all) await progressiveLectureBeats().item(d.id, id).delete().catch(() => undefined);

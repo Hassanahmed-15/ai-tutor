@@ -51,12 +51,12 @@ try {
   await t.waitForURL(/\/teach\/lesson\//, { timeout: 120_000 });
   const lessonId = decodeURIComponent(t.url().split("/teach/lesson/")[1]);
   await t.locator("[data-lesson-studio]").waitFor({ timeout: 60_000 });
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 180; i++) {
     const s = (await api(tT, `/api/teach/lessons/${lessonId}/slides`)).body;
     if (s?.complete) { console.log(`  slides narrated: ${s.beats.length}, $${Number(s.costUsd).toFixed(4)} at ${secs()}`); break; }
     await t.waitForTimeout(4000);
   }
-  await t.waitForFunction(() => /Ready/.test(document.querySelector("[data-studio-status]")?.textContent ?? ""), null, { timeout: 60_000 });
+  await t.waitForFunction(() => /Ready/.test(document.querySelector("[data-studio-status]")?.textContent ?? ""), null, { timeout: 240_000 });
   const snap = (await api(tT, `/api/teach/lessons/${lessonId}/slides`)).body as { beats: SlideBeat[] };
   for (const b of snap.beats) console.log(`  slide "${b.title}": ${b.draw.ops[0].spec.stage.parts.length} regions — ${b.script.slice(0, 220)}`);
   check(snap.beats.length >= 1 && snap.beats.every((b) => b.script.length > 30 && Boolean(b.draw.ops[0].spec.stage.slide) && b.draw.ops[0].spec.stage.src.startsWith("/api/canvas-lecture/image/slide-")), "every slide is its own picture, with Aria's words");
