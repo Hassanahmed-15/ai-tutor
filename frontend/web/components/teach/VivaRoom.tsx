@@ -278,18 +278,18 @@ function Viva({ info }: { info: Info }) {
       <div className="relative z-10 mx-auto flex w-full max-w-[1000px] flex-1 flex-col items-center justify-center gap-5 px-4 pb-6">
         {/* The examiner, across the desk. */}
         <div className="flex flex-col items-center">
-          <div className={`relative grid size-[88px] place-items-center rounded-full bg-[radial-gradient(circle_at_35%_30%,#c4b5fd,#7c3aed_55%,#3b0764)] shadow-[0_0_60px_rgba(139,92,246,0.55)] transition-transform duration-300 ${tutor.speaking ? "scale-110" : ""}`} aria-hidden="true">
+          <div className={`relative grid ${phase === "intro" || phase === "starting" ? "size-[56px] lg:size-[88px]" : "size-[88px]"} place-items-center rounded-full bg-[radial-gradient(circle_at_35%_30%,#c4b5fd,#7c3aed_55%,#3b0764)] shadow-[0_0_60px_rgba(139,92,246,0.55)] transition-transform duration-300 ${tutor.speaking ? "scale-110" : ""}`} aria-hidden="true">
             {tutor.speaking && <span className="absolute inset-0 animate-ping rounded-full bg-violet-400/30" />}
             <Mic size={26} className="text-white/90" />
           </div>
-          <p className="mt-2 text-[0.82rem] text-white/70">Aria · your examiner{phase === "live" && tutor.status !== "live" && tutor.status !== "idle" ? " · connecting…" : ""}</p>
+          <p className="mt-2 text-[0.82rem] text-white/70">{phase === "intro" || phase === "starting" ? "Your examiner is ready" : tutor.speaking ? "Examiner speaking…" : phase === "live" && tutor.status !== "live" && tutor.status !== "idle" ? "Connecting…" : "Examiner listening"}</p>
           {live && caption && <p className="mt-2 max-w-[640px] text-center text-[0.98rem] leading-snug text-white/90" data-viva-caption="">{caption}</p>}
         </div>
 
         {/* Before it starts: the camera and the rules side by side on a wide screen (Start in view without scrolling). */}
         <div className={phase === "intro" || phase === "starting" ? "grid w-full max-w-[1120px] items-center gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]" : "flex w-full flex-col items-center gap-5"}>
         {/* The student at the desk: their real camera, the desk in front of them. */}
-        <div className={`relative w-full ${phase === "intro" || phase === "starting" ? "max-w-[640px] justify-self-center" : "max-w-[min(640px,calc((100dvh-330px)*4/3))]"}`}>
+        <div className={`relative w-full ${phase === "intro" || phase === "starting" ? "max-w-[min(640px,calc(26dvh*4/3))] justify-self-center lg:max-w-[640px]" : "max-w-[min(640px,calc((100dvh-330px)*4/3))]"}`}>
           <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[22px] border border-white/15 bg-black shadow-[0_30px_80px_-30px_rgba(0,0,0,0.9)]">
             <video ref={attachVideo} muted playsInline className="h-full w-full scale-x-[-1] object-cover" data-viva-camera="" />
             {!stream && <div className="absolute inset-0 grid place-items-center p-6 text-center text-[0.95rem] text-white/75">{camError ?? <span className="inline-flex items-center gap-2"><Camera size={18} aria-hidden="true" /> Turning the camera on…</span>}</div>}
@@ -308,21 +308,32 @@ function Viva({ info }: { info: Info }) {
         </div>
 
         {phase === "intro" || phase === "starting" ? (
-          <div className="w-full max-w-[640px] rounded-[20px] border border-white/12 bg-white/[0.06] p-5 backdrop-blur" data-viva-intro="">
-            <p className="text-[1.05rem] font-semibold">{info.questions} question{info.questions === 1 ? "" : "s"}{info.minutes ? ` · about ${info.minutes} minutes` : ""}, asked out loud by Aria</p>
-            <ul className="mt-3 space-y-1.5 text-[0.9rem] text-white/80">
-              <li>• Answer by speaking. You can ask Aria to repeat or rephrase a question.</li>
-              <li>• Keep your face in the camera and your eyes on the screen. No phone, no notes, no one else in the room.</li>
-              <li>• Aria will warn you if the camera sees something. After {info.warnings} warning{info.warnings === 1 ? "" : "s"}, the viva ends.</li>
-              <li>• Aria won&apos;t tell you if an answer is right. {info.teacherName} gets your results.</li>
+          <div className="w-full max-w-[640px] justify-self-center rounded-[20px] border border-white/12 bg-white/[0.06] p-5 backdrop-blur sm:p-6" data-viva-intro="">
+            {/* Like walking into an exam room (owner 2026-12-12: what a student sees in a viva, not a description of Aria). */}
+            <p className="text-[0.75rem] font-semibold uppercase tracking-[0.14em] text-violet-300">Viva</p>
+            <h1 className="mt-1 text-[1.5rem] font-bold leading-tight sm:text-[1.8rem]">{info.title}</h1>
+            <div className="mt-3 flex flex-wrap gap-2 text-[0.82rem] text-white/80">
+              <span className="rounded-full bg-white/10 px-3 py-1">{info.questions} question{info.questions === 1 ? "" : "s"}</span>
+              <span className="rounded-full bg-white/10 px-3 py-1">{info.minutes ? `${info.minutes} minutes` : "No time limit"}</span>
+              <span className="rounded-full bg-white/10 px-3 py-1">Spoken answers</span>
+            </div>
+            <p className="mt-5 text-[0.8rem] font-semibold uppercase tracking-[0.12em] text-white/55">Before you begin</p>
+            <ul className="mt-2 space-y-2 text-[0.92rem]" data-viva-checklist="">
+              <li className="flex items-center gap-2.5">
+                {view.face && view.faces === 1 ? <CheckCircle2 size={18} className="shrink-0 text-emerald-400" aria-hidden="true" /> : <Camera size={18} className="shrink-0 text-amber-300" aria-hidden="true" />}
+                <span>{!stream ? "Allow the camera" : !view.ready ? "Checking your camera…" : view.faces > 1 ? "Only you should be in the camera" : view.face ? "Your face is in the camera" : "Move so your face is in the camera"}</span>
+              </li>
+              <li className="flex items-center gap-2.5"><ShieldCheck size={18} className="shrink-0 text-white/60" aria-hidden="true" /><span>A quiet room, on your own</span></li>
+              <li className="flex items-center gap-2.5"><ShieldCheck size={18} className="shrink-0 text-white/60" aria-hidden="true" /><span>No phone, no notes, eyes on the screen</span></li>
             </ul>
-            <label className="mt-4 flex items-start gap-2.5 text-[0.85rem] text-white/80">
+            <p className="mt-4 text-[0.86rem] leading-relaxed text-white/70">Each question is asked out loud — answer by speaking, and ask for it again if you need to. If the camera sees something, you get a warning; after {info.warnings} warning{info.warnings === 1 ? "" : "s"} the viva ends.</p>
+            <label className="mt-4 flex items-start gap-2.5 text-[0.82rem] text-white/70">
               <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="mt-0.5 size-4 accent-violet-500" data-viva-agree="" />
-              <span>I understand the camera checks that I stay focused (nothing is recorded as video), what I say is written down for my teacher, and a photo is kept if I get a warning.</span>
+              <span>I agree to the camera checks. No video is recorded; your answers are written down for {info.teacherName}, and a photo is kept with any warning.</span>
             </label>
             {startError && <p role="alert" className="mt-3 text-[0.88rem] text-amber-300">{startError}</p>}
             <button type="button" disabled={!agree || !stream || phase === "starting"} onClick={() => void begin()} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-full bg-violet-500 py-3.5 text-[1.02rem] font-semibold text-white hover:bg-violet-400 disabled:opacity-50" data-viva-start="">
-              {phase === "starting" ? <><Loader2 size={17} className="animate-spin" aria-hidden="true" /> Starting…</> : <><Mic size={17} aria-hidden="true" /> Start the viva</>}
+              {phase === "starting" ? <><Loader2 size={17} className="animate-spin" aria-hidden="true" /> Starting…</> : <><Mic size={17} aria-hidden="true" /> I&apos;m ready — begin</>}
             </button>
             {info.own && <p className="mt-2 text-center text-[0.78rem] text-white/55">You set this viva: this is a test run, and you can sit it as often as you like.</p>}
           </div>

@@ -1,7 +1,7 @@
 "use client";
 
 /** THE TEACHER'S VIVAS (/teach/vivas): one card per viva, and a new one in one tap (made in the viva studio). */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Mic, Plus, Users } from "lucide-react";
 import { PageBody, TeacherShell } from "./TeacherShell";
@@ -31,8 +31,12 @@ export function useNewViva() {
 function Body() {
   const [rows, setRows] = useState<Row[] | null>(null);
   const { busy, make } = useNewViva();
+  const madeNew = useRef(false);
   useEffect(() => {
+    // From the home page's "Viva" card: straight into a new one (once — the dev double effect would make two).
+    try { if (new URLSearchParams(window.location.search).get("new") === "1") { if (!madeNew.current) { madeNew.current = true; void make(); } return; } } catch { /* no query */ }
     fetch("/api/teach/vivas", { cache: "no-store" }).then((r) => r.json()).then((d) => setRows(d.vivas ?? [])).catch(() => setRows([]));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return (
     <PageBody wide>

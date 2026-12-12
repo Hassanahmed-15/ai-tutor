@@ -157,6 +157,8 @@ export function TeacherShell({ active, children }: { active: Section; children: 
                 mode="lesson"
                 turn={teacherTurn}
                 title="Plan a lesson for your class"
+                greeting="What are you teaching? Give me the topic and the class, or add your notes or slides."
+                placeholder="e.g. Photosynthesis for Grade 9, 20 minutes"
                 initialText={plan.text}
                 initialAttachment={plan.attachment}
                 learner={(learner as { learner?: unknown } | null)?.learner ?? undefined}
@@ -263,9 +265,21 @@ function VoiceControl({ profile, onChange, onRecord }: { profile: TeacherProfile
       setBusy(false);
     }
   };
+  // One line until opened (owner 2026-12-12: the sidebar was too much for a new teacher).
+  const [open, setOpen] = useState(false);
+  const name = current === "own" ? "My own voice" : (voices.find((v) => v.key === current)?.label ?? "Aria");
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="flex w-full items-center gap-2 rounded-2xl bg-[var(--page)] px-3 py-2.5 text-left text-[0.84rem] hover:bg-[var(--surface-2)]" data-teach-voice-card="" aria-expanded="false">
+        <Mic size={14} className="shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate"><span className="text-[var(--text-muted)]">Voice: </span><b className="font-semibold">{name}</b></span>
+        <span className="text-[0.76rem] font-semibold text-[var(--accent)]">Change</span>
+      </button>
+    );
+  }
   return (
-    <div className="rounded-2xl bg-[var(--page)] px-3 py-2.5" data-teach-voice-card="">
-      <p className="flex items-center gap-1.5 text-[0.76rem] font-semibold text-[var(--text-muted)]"><Mic size={13} aria-hidden="true" /> Lesson voice</p>
+    <div className="rounded-2xl bg-[var(--page)] px-3 py-2.5" data-teach-voice-card="" aria-expanded="true">
+      <p className="flex items-center gap-1.5 text-[0.76rem] font-semibold text-[var(--text-muted)]"><Mic size={13} aria-hidden="true" /> <span className="flex-1">Voice for your lessons</span><button type="button" onClick={() => setOpen(false)} className="font-semibold text-[var(--accent)]">Done</button></p>
       <select value={current} disabled={busy} onChange={(e) => void post("/api/teach/profile", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ lessonVoice: e.target.value }) })} className="mt-1.5 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1.5 text-[0.85rem]" aria-label="Voice for your lessons" data-teach-voice-select="">
         {profile.voice && <option value="own">My own voice</option>}
         {(voices.length ? voices : [{ key: "aria", label: "Aria", hint: "" }]).map((v) => <option key={v.key} value={v.key}>{v.label}{v.hint ? ` (${v.hint})` : ""}</option>)}

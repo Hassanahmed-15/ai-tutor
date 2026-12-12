@@ -49,6 +49,10 @@ export type ChatPlannerProps = {
   PhonePanel?: ComponentType<PhonePanelProps>;
   /** The header's title; default "Plan your lesson" / "Plan your practice". */
   title?: string;
+  /** Aria's first words and the box's hint; default the student's ("What would you like to learn?"). The teacher app
+   *  asks what they are teaching (owner 2026-12-12: student words in the teacher's planner). */
+  greeting?: string;
+  placeholder?: string;
   /** A chat kept from before (Back from the outline or the practice sheet, a reload): it carries on from there. */
   saved?: SavedChat;
   /** Every change of the chat, for the page to keep (sessionStorage). */
@@ -81,7 +85,7 @@ function isAttachment(x: unknown): x is Attachment {
   return Boolean(x) && typeof x === "object" && typeof (x as Attachment).id === "string" && typeof (x as Attachment).kind === "string" && !(typeof File !== "undefined" && x instanceof File);
 }
 
-function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit, turn = defaultTurn, attach = defaultAttach, learner, PhonePanel = PhoneCapturePanel, prepare, title, saved, onSave }: ChatPlannerProps) {
+function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit, turn = defaultTurn, attach = defaultAttach, learner, PhonePanel = PhoneCapturePanel, prepare, title, saved, onSave, greeting, placeholder }: ChatPlannerProps) {
   // A kept chat is checked like a reply (it may be from an older version of the page).
   const [messages, setMessages] = useState<Msg[]>(() => (Array.isArray(saved?.messages) ? saved.messages : [])
     .filter((m) => m && (m.role === "student" || m.role === "aria") && typeof m.text === "string")
@@ -252,8 +256,8 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
     } else if (text) {
       send({ text }, text);
     } else {
-      setMessages([{ id: nid("a"), role: "aria", text: greetingFor(mode), animate: true }]);
-      setAnnounce(greetingFor(mode));
+      setMessages([{ id: nid("a"), role: "aria", text: (greeting ?? greetingFor(mode)), animate: true }]);
+      setAnnounce((greeting ?? greetingFor(mode)));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on open
   }, []);
@@ -355,8 +359,8 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
       const text = r.opts.text?.trim() ?? "";
       if (text) send({ text }, text);
       else {
-        setMessages([{ id: nid("a"), role: "aria", text: greetingFor(mode), animate: true }]);
-        setAnnounce(greetingFor(mode));
+        setMessages([{ id: nid("a"), role: "aria", text: (greeting ?? greetingFor(mode)), animate: true }]);
+        setAnnounce((greeting ?? greetingFor(mode)));
       }
     }
   };
@@ -501,7 +505,7 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={onKey}
-              placeholder={otherHint ? "Type your own answer…" : mode === "practice" ? "Tell me what to practise…" : "Tell me what you want to learn…"}
+              placeholder={otherHint ? "Type your own answer…" : placeholder ?? (mode === "practice" ? "Tell me what to practise…" : "Tell me what you want to learn…")}
               className="block max-h-[200px] w-full resize-none bg-transparent px-1 text-[1rem] leading-[1.5] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)]"
             />
             <div className="mt-1.5 flex items-center gap-1">

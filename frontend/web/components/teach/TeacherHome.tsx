@@ -7,7 +7,7 @@
  */
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowRight, ArrowUp, CalendarClock, Check, ClipboardCheck, MessageCircleQuestion, Paperclip, Plus, Presentation, Users, X } from "lucide-react";
+import { ArrowRight, ArrowUp, CalendarClock, Check, ClipboardCheck, MessageCircleQuestion, Mic, Paperclip, Plus, Presentation, Users, X } from "lucide-react";
 import type { AttachInput } from "@/components/planner/types";
 import { DotAvatar } from "@/components/avatar/DotAvatar";
 import { VoicePromptButton } from "@/components/upload/VoicePromptButton";
@@ -46,6 +46,7 @@ function HomeBody() {
   return (
     <PageBody>
       <Composer name={profile.displayName} onPlan={startPlan} onSlides={openSlides} />
+      <MakeRow onSlides={() => openSlides()} />
       {fresh ? <StartSteps /> : (
         <>
           <NeedsYou overview={overview} />
@@ -121,21 +122,22 @@ function NeedsYou({ overview }: { overview: Overview | null }) {
   return (
     <section className="mt-8" aria-label="Needs you" data-needs-you="">
       <h2 className="mb-3 text-[1.1rem] font-bold tracking-[-0.01em]">Needs you</h2>
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-3 md:grid-cols-3">
-        <Tile icon={<ClipboardCheck size={18} aria-hidden="true" />} value={overview.toMark} label={overview.toMark === 1 ? "piece of work to mark" : "pieces of work to mark"} tone={overview.toMark ? "warn" : undefined}>
+      {/* Only what needs the teacher: a tile that would say 0 is left out (owner 2026-12-12: too much for a new teacher). */}
+      <div className={cx("grid grid-cols-[minmax(0,1fr)] gap-3", [overview.toMark, overview.questions, overview.due.length].filter(Boolean).length > 1 ? "md:grid-cols-3" : "md:grid-cols-2")}>
+        {overview.toMark > 0 && <Tile icon={<ClipboardCheck size={18} aria-hidden="true" />} value={overview.toMark} label={overview.toMark === 1 ? "piece of work to mark" : "pieces of work to mark"} tone={overview.toMark ? "warn" : undefined}>
           {overview.toMarkLessons.slice(0, 3).map((l) => <TileLink key={l.id} href={`/teach/lesson/${encodeURIComponent(l.id)}?tab=students`} text={l.title} count={l.count} />)}
-        </Tile>
-        <Tile icon={<MessageCircleQuestion size={18} aria-hidden="true" />} value={overview.questions} label="questions asked to Aria this week" tone={overview.questions ? "accent" : undefined}>
+        </Tile>}
+        {overview.questions > 0 && <Tile icon={<MessageCircleQuestion size={18} aria-hidden="true" />} value={overview.questions} label="questions asked to Aria this week" tone={overview.questions ? "accent" : undefined}>
           {overview.questionLessons.slice(0, 3).map((l) => <TileLink key={l.id} href={`/teach/lesson/${encodeURIComponent(l.id)}?tab=insights`} text={l.title} count={l.count} />)}
-        </Tile>
-        <Tile icon={<CalendarClock size={18} aria-hidden="true" />} value={overview.due.length} label="due this week" tone={overview.due.some((d) => d.late) ? "danger" : undefined}>
+        </Tile>}
+        {overview.due.length > 0 && <Tile icon={<CalendarClock size={18} aria-hidden="true" />} value={overview.due.length} label="due this week" tone={overview.due.some((d) => d.late) ? "danger" : undefined}>
           {overview.due.slice(0, 3).map((d) => (
             <Link key={`${d.code}-${d.lessonId}`} href={`/teach/classes/${d.code}`} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[0.82rem] hover:bg-[var(--surface-2)]">
               <span className="min-w-0 flex-1 truncate">{d.title} <span className="text-[var(--text-muted)]">· {d.className}</span></span>
               <span className={cx("shrink-0 tabular-nums", d.late ? "text-[var(--danger)]" : "text-[var(--text-muted)]")}>{d.done}/{d.total}</span>
             </Link>
           ))}
-        </Tile>
+        </Tile>}
       </div>
     </section>
   );
@@ -180,6 +182,31 @@ function StartSteps() {
           </li>
         ))}
       </ol>
+    </section>
+  );
+}
+
+/**
+ * WHAT A TEACHER CAN MAKE, at a glance (owner 2026-12-12: "too complicated for a new user"): the box above makes a
+ * lesson; these three are the other things — narrate their own slides, a viva, a class — one tap each.
+ */
+function MakeRow({ onSlides }: { onSlides: () => void }) {
+  const item = "group flex items-center gap-3 rounded-[18px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-left transition hover:-translate-y-0.5 hover:border-[var(--border-strong)]";
+  const icon = "grid size-10 shrink-0 place-items-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]";
+  return (
+    <section className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-3" aria-label="Make something else" data-teach-make="">
+      <button type="button" onClick={onSlides} className={item} data-make-slides="">
+        <span className={icon}><Presentation size={19} aria-hidden="true" /></span>
+        <span className="min-w-0"><span className="block font-semibold">Narrate my slides</span><span className="block text-[0.82rem] text-[var(--text-muted)]">Your slides, explained by Aria</span></span>
+      </button>
+      <Link href="/teach/vivas?new=1" className={item} data-make-viva="">
+        <span className={icon}><Mic size={19} aria-hidden="true" /></span>
+        <span className="min-w-0"><span className="block font-semibold">Viva</span><span className="block text-[0.82rem] text-[var(--text-muted)]">Aria asks your questions out loud</span></span>
+      </Link>
+      <Link href="/teach/classes?new=1" className={item} data-make-class="">
+        <span className={icon}><Users size={19} aria-hidden="true" /></span>
+        <span className="min-w-0"><span className="block font-semibold">Class</span><span className="block text-[0.82rem] text-[var(--text-muted)]">Students join with a code</span></span>
+      </Link>
     </section>
   );
 }
