@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canvasPlanRequest, COURSE_EASY_WORDS, COURSE_PICTURES_WHERE_NEEDED, promptTaughtLikeCourse } from "../canvas/lessonRequest";
+import { canvasPlanRequest, COURSE_EASY_WORDS, COURSE_PICTURES_WHERE_NEEDED, promptTaughtLikeCourse, typedBoardInHand } from "../canvas/lessonRequest";
+import { inHand } from "../canvas/lessonSubject";
 import { promptBoardContext } from "../canvas/coursePicturePrompt";
 import type { ProgressiveLectureInput } from "../progressiveLectureTypes";
 import type { CanvasPlanBeat } from "../canvas/types";
@@ -62,4 +63,15 @@ test("a prompt board's picture context: its brief, the student's pitch, the curr
   assert.equal(ctx.family, undefined, "the picture planner picks the discipline");
   assert.match(ctx.hints[0], /^Level: a beginner/);
   assert.equal(ctx.curriculum.name, promptBoardContext("Cambridge IGCSE", beat).curriculum.name);
+});
+
+test("a typed lecture's boards keep the course hand, outside maths and CS; the switch turns it off", () => {
+  assert.equal(typedBoardInHand("IELTS speaking part 2", undefined, undefined, {}), true);
+  assert.equal(typedBoardInHand("The causes of World War One", undefined, "other", {}), true);
+  assert.equal(typedBoardInHand("Solving quadratic equations", undefined, "maths", {}), false);
+  assert.equal(typedBoardInHand("Binary search trees", "cs", undefined, {}), false);
+  assert.equal(typedBoardInHand("IELTS speaking part 2", undefined, undefined, { CANVAS_PROMPT_HAND: "off" }), false);
+  assert.equal(inHand({ course: false, hand: true }), true);
+  assert.equal(inHand({ course: false }), false);
+  assert.equal(inHand({ course: true }), true);
 });

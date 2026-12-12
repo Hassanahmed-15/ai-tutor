@@ -74,7 +74,7 @@ const VOICE_TAIL_MS = 150;
 const WHOLE_BOARD = 200;
 const TRANSPARENT = /^(none|transparent)$|rgba\([^)]*,\s*0\)$/;
 
-export function MarkerWriter({ onRegion, finished = false, speed = 1, playing = true, sentence = 0, heard }: { onRegion?: (box: Rect | null, ms: number, drawing: boolean) => number; finished?: boolean; /** The lecture's playback speed: the pen writes at the voice's pace (2x writes twice as fast). */ speed?: number; /** Paused, the pen stops mid-stroke and carries on from there on resume (manager, 2026-10-23: "when I paused it continued playing just without the sound"). */ playing?: boolean; /** The board's current sentence: the ink that appears now belongs to it. */ sentence?: number; /** Her voice (the lecture player): null until this board's first sentence is audible; absent where there is no voice. */ heard?: HeardSentence | null } = {}) {
+export function MarkerWriter({ onRegion, finished = false, speed = 1, playing = true, sentence = 0, heard, squeeze = VOICE_SQUEEZE }: { onRegion?: (box: Rect | null, ms: number, drawing: boolean) => number; finished?: boolean; /** Fitted to her voice, never faster than this share of the natural pace (VOICE_SQUEEZE; a typed lecture's "drawn" board: brisker, so its boxes and arrows keep up with her — 2026-12-10). */ squeeze?: number; /** The lecture's playback speed: the pen writes at the voice's pace (2x writes twice as fast). */ speed?: number; /** Paused, the pen stops mid-stroke and carries on from there on resume (manager, 2026-10-23: "when I paused it continued playing just without the sound"). */ playing?: boolean; /** The board's current sentence: the ink that appears now belongs to it. */ sentence?: number; /** Her voice (the lecture player): null until this board's first sentence is audible; absent where there is no voice. */ heard?: HeardSentence | null } = {}) {
   const ref = useRef<SVGGElement>(null);
   const sentenceRef = useRef(sentence);
   sentenceRef.current = sentence;
@@ -84,6 +84,10 @@ export function MarkerWriter({ onRegion, finished = false, speed = 1, playing = 
   finishedRef.current = finished;
   const speedRef = useRef(speed);
   speedRef.current = Math.min(2, Math.max(0.5, speed || 1));
+  const squeezeRef = useRef(Math.min(1, Math.max(0.3, squeeze)));
+  useEffect(() => {
+    squeezeRef.current = Math.min(1, Math.max(0.3, squeeze));
+  }, [squeeze]);
   const playingRef = useRef(playing);
   playingRef.current = playing;
   const regionRef = useRef(onRegion);
@@ -293,7 +297,7 @@ export function MarkerWriter({ onRegion, finished = false, speed = 1, playing = 
       const total = jobs.reduce((a, j) => a + j.want, 0);
       if (total <= 0) return;
       // Each stroke starts on the frame after the last one ends (≈ 20 ms between strokes).
-      const k = Math.min(1, Math.max(VOICE_SQUEEZE, (budget - jobs.length * 20) / total));
+      const k = Math.min(1, Math.max(squeezeRef.current, (budget - jobs.length * 20) / total));
       for (const j of jobs) j.dur = Math.max(60, j.want * k);
     };
     /** Ink of a sentence she has not started saying waits for her (or, after a long wait, for nobody). */

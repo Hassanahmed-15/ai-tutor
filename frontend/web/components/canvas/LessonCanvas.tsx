@@ -18,6 +18,9 @@ import { CHALK, chalkCss, chalkTint, panelTheme, recolour, type BoardTheme } fro
 import { BOARD_FONT_FACES, BOARD_FONT_FAMILY, BOARD_FONT_STACK, COURSE_FONT_FACE, COURSE_FONT_FAMILY, COURSE_FONT_RANGE } from "@/lib/anim/boardFont";
 import { useReducedMotion } from "@/lib/anim/useReducedMotion";
 import { ARIA_INK, CANVAS_CSS, CanvasPanel, Ink, markerPoint, NaturalLayer } from "./CanvasPanel";
+import { PictureMotionContext, type PictureMotionClock } from "./PictureMotion";
+import { hasPictureMotion } from "@/lib/canvas/pictureMotion";
+import { DRAWN_PEN_SQUEEZE, withoutBoardTemplate } from "@/lib/canvas/boardTemplates";
 import { quadPoints } from "@/lib/canvas/ink";
 import { cardSideView } from "@/lib/canvas/renderFit";
 import { clearOfPill, MAP_PILL, writingArea } from "@/lib/canvas/mapCorner";
@@ -75,6 +78,11 @@ type Props = {
   keepUnsaidHidden?: boolean;
   /** Every planned board (standard lecture): the map lists them all, in order, unready ones as placeholders. */
   plannedCount?: number;
+  /**
+   * A typed lecture's textbook picture plays its template in step with the narration (components/canvas/PictureMotion.tsx;
+   * owner, 2026-12-09). The standard lecture only: off by default, so every other player shows still pictures.
+   */
+  pictureMotion?: boolean;
   /** The lecture is playing. Paused, the student may explore: picture hotspots appear. */
   playing?: boolean;
   /** The lecture's playback speed (lib/playbackPrefs.ts): the marker writes at the voice's pace. */
@@ -115,7 +123,7 @@ export type CanvasKnowledge = {
 const ARIA = ARIA_INK;
 const STUDENT = "#2563eb";
 
-export function LessonCanvas({ panels, currentIndex, sentence, sentenceProgress, finished, waitingForStudent, topic, onSpeak, onTellAria, onContinue, playing = true, speed = 1, voiceHeard, onTaskResult, completed = false, taskDone = false, checkFlow = false, predictCard, keepUnsaidHidden = false, plannedCount }: Props) {
+export function LessonCanvas({ panels, currentIndex, sentence, sentenceProgress, finished, waitingForStudent, topic, onSpeak, onTellAria, onContinue, playing = true, speed = 1, voiceHeard, onTaskResult, completed = false, taskDone = false, checkFlow = false, predictCard, keepUnsaidHidden = false, plannedCount, pictureMotion = false }: Props) {
   const reducedMotion = useReducedMotion();
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -167,7 +175,12 @@ export function LessonCanvas({ panels, currentIndex, sentence, sentenceProgress,
   }, [labLook]);
   const themes = useMemo((): BoardTheme[] => panels.map((p) => panelTheme(themeChoice, p.spec.stage.kind)), [panels, themeChoice]);
   // A chalk board's own colours are lifted to chalk pastels before it is laid out (theme.ts).
-  const specs = useMemo(() => panels.map((p, i) => (themes[i] === "chalk" ? recolour(p.spec, chalkTint) : p.spec)), [panels, themes]);
+  // Board templates are the standard lecture's (lib/canvas/boardTemplates.ts): every other player draws the board as its
+  // stage draws it.
+  const specs = useMemo(() => panels.map((p, i) => {
+    const spec = pictureMotion ? p.spec : withoutBoardTemplate(p.spec);
+    return themes[i] === "chalk" ? recolour(spec, chalkTint) : spec;
+  }), [panels, themes, pictureMotion]);
   const layouts = useMemo(() => specs.map((spec, i) => (themes[i] === "chalk" ? recolour(layoutPanel(spec), chalkTint) : layoutPanel(spec))), [specs, themes]);
   const placements = useMemo(
     // A maths/CS lecture keeps its boards side by side: no dive inside an earlier board (calm camera).
@@ -291,7 +304,18 @@ export function LessonCanvas({ panels, currentIndex, sentence, sentenceProgress,
   /* ── the pen: which cue is live ───────────────────────────────────────────────────────── */
 
   const cueState = useMemo(() => activeCues(current?.spec.cues ?? [], sentence, sentenceProgress, finished || currentIndex < 0, (target, at) => targetVisible(current?.spec, target, at)), [current, sentence, sentenceProgress, finished, currentIndex]);
-  const penCue = reactionPoint && current && reactionPoint.key === current.key ? ({ s: sentence, action: "point", target: reactionPoint.target } as CanvasCue) : cueState.visit ? undefined : cueState.pen;
+  // THE MOVING PICTURE (components/canvas/PictureMotion.tsx): while the live board's picture plays its template, the
+  // voice's sentence and progress drive it; the camera's zoom cues and the pen on the picture's parts stand aside
+  // (they are placed on the unmoved picture) until the board is done.
+  // A board template (lib/canvas/boardTemplates.ts) runs on the same clock. Its whole-board layouts (opener, callouts,
+  // key idea, timeline, big number, quote) and the picture drawn on put things where the camera's zoom cues and the
+  // pen's part targets do not expect them, so those stand aside there too; a board drawn as spoken keeps them.
+  const templateKind = pictureMotion ? current?.spec.template?.kind : undefined;
+  const clockLive = pictureMotion && !reducedMotion && !finished && currentIndex >= 0 && sentence >= 0 && Boolean(current && (hasPictureMotion(current.spec) || templateKind));
+  const motionLive = clockLive && templateKind !== "drawn";
+  const motionClock = useMemo<PictureMotionClock | null>(() => (clockLive ? { sentence, progress: sentenceProgress, playing: playing && !waitingForStudent, speed } : null), [clockLive, sentence, sentenceProgress, playing, waitingForStudent, speed]);
+  const onMovingPart = (target?: string) => Boolean(motionLive && target && current?.spec.stage.kind === "illustration" && current.spec.stage.parts.some((p) => p.id === target));
+  const penCue = reactionPoint && current && reactionPoint.key === current.key ? ({ s: sentence, action: "point", target: reactionPoint.target } as CanvasCue) : cueState.visit ? undefined : onMovingPart(cueState.pen?.target) ? undefined : cueState.pen;
   const focusId = penCue?.target;
   /** Picture hotspots: out while the student can explore — paused, finished, or moving the camera. */
   const exploring = !playing || finished || currentIndex < 0 || mode !== "follow";
@@ -401,7 +425,7 @@ export function LessonCanvas({ panels, currentIndex, sentence, sentenceProgress,
     // The recap's tour: while a sentence recalls an earlier board, the camera is back on it.
     if (visitIndex >= 0 && visitIndex < shownIndex && !taskOpen) return fitView(worldRects[visitIndex], aspect, 0.06);
     // Maths/CS: the director's shot (above) is the camera; the writer's own zoom cues are not used.
-    const zoomTarget = cueState.zoom && !labLook && !blocksBoard ? currentLayout.targets[cueState.zoom] : undefined;
+    const zoomTarget = cueState.zoom && !labLook && !blocksBoard && !motionLive ? currentLayout.targets[cueState.zoom] : undefined;
     // Zooming onto something that already fills most of the board only crops it.
     const zoomLimit = 0.28;
     const nearest = 0.55;
@@ -434,7 +458,7 @@ export function LessonCanvas({ panels, currentIndex, sentence, sentenceProgress,
     const room = taskOpen ? PANEL_W * 0.52 : 0;
     // 6 %, not 3.5 %: the Follow Aria / Whole lesson / Lesson notes buttons sat over the board's edge (QA report 2026-11-27).
     return clearMap(fitView(toWorld({ x: 0, y: 0, w: PANEL_W + room, h: PANEL_H }, currentPlace), aspect, 0.06));
-  }, [current, currentPlace, currentLayout, cueState.zoom, finished, overviewView, aspect, boxSize, taskOpen, visitIndex, shownIndex, worldRects, cardStyle, focusId, labLook, directorShot, blocksBoard, clearMap]);
+  }, [current, currentPlace, currentLayout, cueState.zoom, finished, overviewView, aspect, boxSize, taskOpen, visitIndex, shownIndex, worldRects, cardStyle, focusId, labLook, directorShot, blocksBoard, clearMap, motionLive]);
 
   const viewRef = useRef<View>(followView);
   useEffect(() => {
@@ -692,7 +716,9 @@ export function LessonCanvas({ panels, currentIndex, sentence, sentenceProgress,
           return (
             // Not .cv-chalk: its colour swaps are for the slate, and this layer is the white board itself.
             <g key={panel.key} transform={`translate(${at.x},${at.y}) scale(${at.scale})`}>
-              <MemoNatural layout={layouts[i]} spec={specs[i]} theme={themes[i]} shownThrough={live ? (finished ? Infinity : sentence) : leftThrough(panel.key)} live={live} reducedMotion={reducedMotion} />
+              <PictureMotionContext.Provider value={live ? motionClock : null}>
+                <MemoNatural layout={layouts[i]} spec={specs[i]} theme={themes[i]} shownThrough={live ? (finished ? Infinity : sentence) : leftThrough(panel.key)} live={live} reducedMotion={reducedMotion} />
+              </PictureMotionContext.Provider>
             </g>
           );
         })}
@@ -733,6 +759,7 @@ export function LessonCanvas({ panels, currentIndex, sentence, sentenceProgress,
               data-live={live ? "true" : undefined}
               transform={`translate(${at.x},${at.y}) scale(${at.scale})`}
             >
+              <PictureMotionContext.Provider value={live ? motionClock : null}>
               <MemoPanel
                 layout={(tapHidden || orderOpen) && panel.key === current?.key ? quizLayout(layouts[i], tapHidden ?? new Set(), orderOpen, orderOpen && interaction?.kind === "quiz" ? (interaction.steps ?? []).map((st) => st.text) : []) : layouts[i]}
                 spec={specs[i]}
@@ -750,18 +777,19 @@ export function LessonCanvas({ panels, currentIndex, sentence, sentenceProgress,
                 carryFrom={carryFrom[panel.key] ?? EMPTY_RECTS}
                 reducedMotion={reducedMotion}
               />
-              {live && (labLook || isCourseBoard(panel.spec)) && <MarkerWriter key={panel.key} onRegion={onInkRegion} finished={finished} speed={speed} playing={playing || finished} sentence={sentence} heard={voiceHeard} />}
+              </PictureMotionContext.Provider>
+              {live && (labLook || isCourseBoard(panel.spec) || specs[i].template?.kind === "drawn") && <MarkerWriter key={panel.key} onRegion={onInkRegion} finished={finished} speed={speed} playing={playing || finished} sentence={sentence} heard={voiceHeard} squeeze={!labLook && !isCourseBoard(panel.spec) && specs[i].template?.kind === "drawn" ? DRAWN_PEN_SQUEEZE : undefined} />}
               {/* No writing on writing, on every board (owner, 2026-10-21: the most important fix). */}
               {live && <TextDeconflict key={`tx-${panel.key}`} />}
               {/* Text first, her voice right after: when each sentence's writing really starts (lib/canvas/textLead.ts). */}
-              {live && <TextStartWatch key={`ts-${panel.key}`} panelKey={panel.key} sentence={sentence} marks={layouts[i].marks} pen={labLook || isCourseBoard(panel.spec)} />}
+              {live && <TextStartWatch key={`ts-${panel.key}`} panelKey={panel.key} sentence={sentence} marks={motionLive ? voiceWaitMarks(layouts[i].marks) : layouts[i].marks} pen={labLook || isCourseBoard(panel.spec) || specs[i].template?.kind === "drawn"} />}
               <Corrections layout={layouts[i]} check={corrections[panel.key]} />
               <Strokes strokes={strokes[panel.key] ?? []} live={live && drawing ? liveStroke : null} />
               {live && penCue && <Pen cue={penCue} layout={layouts[i]} vars={vars[panel.key] ?? EMPTY} />}
               {!live && reactionPoint?.key === panel.key && <Pen cue={{ s: 0, action: "point", target: reactionPoint.target }} layout={layouts[i]} vars={vars[panel.key] ?? EMPTY} />}
               {/* The explore layer's rings stay off a board while its tap card is open: they sat over the
                   tap rings and caught the student's tap (water-cycle test, 2026-10-18). */}
-              {!(tapCard && panel.key === current?.key) && (biologyExplore || (live ? exploring : mode !== "follow")) && (
+              {!(tapCard && panel.key === current?.key) && !(live && motionLive) && (biologyExplore || (live ? exploring : mode !== "follow")) && (
                 <Hotspots
                   layout={layouts[i]}
                   spec={panel.spec}
@@ -854,7 +882,8 @@ export function LessonCanvas({ panels, currentIndex, sentence, sentenceProgress,
           </button>
         )}
       </div>
-      {current?.spec.stage.kind === "illustration" && current.spec.stage.parts.some((part) => part.say) && (
+      {/* Not while a template plays on the picture: the button sat over a full-screen board's title (browser test, 2026-12-10). */}
+      {!motionLive && current?.spec.stage.kind === "illustration" && current.spec.stage.parts.some((part) => part.say) && (
         <button type="button" onClick={() => setBiologyExplore((value) => !value)} aria-pressed={biologyExplore} className="absolute left-3 top-3 z-10 rounded-full border border-white/15 bg-black/65 px-3 py-1.5 text-xs font-bold text-white/90 backdrop-blur hover:bg-black/80" onPointerDown={(event) => event.stopPropagation()}>
           {biologyExplore ? "Hide interactive layer" : "Explore parts & misconceptions"}
         </button>
@@ -997,6 +1026,22 @@ function pictureSources(spec: CanvasPanelInput["spec"]): string[] {
 }
 
 /** Pictures already asked for (kept, so a download in flight is not dropped). */
+/**
+ * What her voice waits to see written, on a board whose picture moves with her voice (callouts, drawn-on, an opener, a
+ * moving picture): its notes and heading, never the picture's parts and labels — those follow her words inside the
+ * sentence, so they waited for her while she waited for them: the IELTS lecture's three callouts boards held her voice
+ * four seconds on 7 sentences (2026-12-10).
+ */
+const clockMarks = new WeakMap<Mark[], Mark[]>();
+function voiceWaitMarks(marks: Mark[]): Mark[] {
+  let held = clockMarks.get(marks);
+  if (!held) {
+    held = marks.filter((m) => m.type !== "part" && m.type !== "picture" && m.type !== "callout" && m.type !== "partLink");
+    clockMarks.set(marks, held);
+  }
+  return held;
+}
+
 const fetchedAhead = new Map<string, HTMLImageElement>();
 function fetchAhead(src: string): void {
   if (typeof window === "undefined" || fetchedAhead.has(src)) return;

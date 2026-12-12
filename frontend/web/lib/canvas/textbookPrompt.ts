@@ -5,8 +5,9 @@ import { createHash } from "node:crypto";
  * verified diagram is remembered under, and what the image model is asked to draw.
  */
 
-// The same model as lib/illustratedBoard.ts draws with (owner, 2026-11-26: gpt-image-2), so its stored diagrams match.
-const IMAGE_MODEL = process.env.ILLUSTRATION_IMAGE_MODEL ?? "gpt-image-2";
+// The same model as lib/illustratedBoard.ts draws with (owner, 2026-12-09: MAI-Image-2.7 Flash), so its stored diagrams match.
+// Without an OpenRouter key (a deploy that has not been given one) the pictures are drawn by gpt-image-2, as before.
+const IMAGE_MODEL = process.env.ILLUSTRATION_IMAGE_MODEL ?? (process.env.OPENROUTER_API_KEY ? "microsoft/mai-image-2.7-flash" : "gpt-image-2");
 
 export const TEXTBOOK_STYLE_VERSION = "textbook-v3";
 

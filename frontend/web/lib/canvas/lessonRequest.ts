@@ -98,6 +98,18 @@ export function promptTaughtLikeCourse(input: ProgressiveLectureInput, subject?:
   return !domainIsCs(input.subjectDomain, words) && !domainIsMaths(input.subjectDomain, words) && !isLabLookTopic(words);
 }
 
+/**
+ * A TYPED LECTURE'S BOARD IN THE COURSE HAND (owner, 2026-12-11: "change the font as it was in the earlier
+ * deployment"). While typed prompts ran as course lessons (CANVAS_PROMPTS_LIKE_COURSES) their boards were written
+ * in Patrick Hand; with that off they keep the font alone, for the same subjects (every one but maths and CS).
+ * CANVAS_PROMPT_HAND=off goes back to Nunito/Outfit.
+ */
+export function typedBoardInHand(topic: string, domain: ProgressiveLectureInput["subjectDomain"], subject?: LessonSubject, env: Record<string, string | undefined> = process.env): boolean {
+  if (env.CANVAS_PROMPT_HAND === "off") return false;
+  if (subject) return subject !== "maths" && subject !== "cs";
+  return !domainIsCs(domain, topic) && !domainIsMaths(domain, topic) && !isLabLookTopic(topic);
+}
+
 /** The course lesson's planned boards, as outline parts (title + what it teaches). */
 function curriculumParts(doc: SuprnotesLessonInput): Array<{ title: string; caption?: string }> {
   const beats = ((doc.lessonPlan as { beats?: Array<{ title?: string; objective?: string }> } | undefined)?.beats ?? []);

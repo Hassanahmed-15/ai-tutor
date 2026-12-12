@@ -96,3 +96,8 @@ export function asCodeLesson(subject: LessonSubject | undefined, guess: () => bo
 export function isCourseBoard(spec: { course?: boolean; subject?: unknown }): boolean {
   return spec.course ?? spec.subject !== undefined;
 }
+
+/** A board written in the course hand (lib/anim/boardFont.ts): a course board, or a typed lecture's board marked `hand`. */
+export function inHand(spec: { course?: boolean; subject?: unknown; hand?: boolean }): boolean {
+  return isCourseBoard(spec) || spec.hand === true;
+}

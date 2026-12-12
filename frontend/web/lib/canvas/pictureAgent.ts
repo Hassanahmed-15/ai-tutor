@@ -2,6 +2,7 @@ import type OpenAI from "openai";
 import { costFor } from "../modelPricing";
 import { canvasSentences } from "./plan";
 import type { CanvasPlanBeat, CanvasStage } from "./types";
+import { TEMPLATE_MENU, pictureTemplatesOn, templateFrom, varyTemplates } from "./pictureMotion";
 
 /**
  * WHICH BOARDS OF A TYPED LECTURE GET A PICTURE (owner, 2026-11-26: "there should be an agent deciding whether to
@@ -24,6 +25,20 @@ const MODEL = process.env.CANVAS_PICTURE_AGENT_MODEL ?? "gpt-5.6-luna";
 /** Boards whose own drawing is the lesson: never swapped for a picture. */
 const KEEP: ReadonlySet<string> = new Set(["code", "equation", "graph", "structure", "exam", "molecule", "atom-map"]);
 
+/**
+ * THE PICTURE'S MOTION (owner, 2026-12-09): while Aria speaks, a picture board's picture moves — the camera goes to
+ * each part as she names it, the rest dims, labels pop in (lib/anim/visualTemplates.ts). The agent that chooses the
+ * pictures chooses how each one moves, since it is already reading every board.
+ */
+const TEMPLATE_FIELDS = pictureTemplatesOn() ? `, "template": "for a picture: how it moves while Aria speaks — one id below", "alt": "your second choice"` : "";
+const TEMPLATE_RULES = pictureTemplatesOn() ? `
+
+HOW EACH PICTURE MOVES. While the teacher speaks, the picture animates in step with the words: the camera goes to
+the part being named, the rest can dim, labels pop in. Choose the motion whose movement follows that board's
+narration — what should the student's eye be doing as each sentence is said?
+${TEMPLATE_MENU}
+The parts you list are what the motion points at: for a moving picture they must be large, separate things in it.` : "";
+
 const PROMPT = `You decide which boards of a lecture get a PICTURE drawn by an image model. Every other board keeps its
 diagram (a flow, comparison, timeline, equation, graph or code), which the app draws itself.
 
@@ -45,9 +60,9 @@ fine when nothing needs one.
 
 Reply as JSON: {"boards":[{"id": "...", "picture": true|false, "why": "a few words", "show": "for a picture: one
 sentence of what it shows, concrete and drawable, no text in it", "parts": ["for a picture: up to 5 things in it
-to label, named as the board names them"]}], "ranking": ["ids of the picture boards, most needed first"]}`;
+to label, named as the board names them"]${TEMPLATE_FIELDS}}], "ranking": ["ids of the picture boards, most needed first"]}${TEMPLATE_RULES}`;
 
-export type PictureDecision = { id: string; picture: boolean; why: string; show?: string; parts?: string[] };
+export type PictureDecision = { id: string; picture: boolean; why: string; show?: string; parts?: string[]; template?: string; alt?: string };
 
 /** One JSON reply (as lib/canvas/generate.ts jsonCall, which is server-only and so cannot be tested here). */
 async function jsonCall(openai: OpenAI, model: string, system: string, user: string, maxTokens: number): Promise<{ json: unknown; costUsd: number }> {
@@ -64,7 +79,9 @@ async function jsonCall(openai: OpenAI, model: string, system: string, user: str
 
 /** What one board looks like to the agent. */
 function describe(beat: CanvasPlanBeat, planned: CanvasStage | undefined): string {
-  const said = canvasSentences(beat.script ?? "").slice(0, 3).join(" ").slice(0, 400);
+  // How the narration MOVES decides the picture's motion (a route through the parts → "path"), and the first three
+  // sentences rarely show it: with eight the agent chose "path" for a volcano's rising magma (2026-12-09).
+  const said = canvasSentences(beat.script ?? "").slice(0, pictureTemplatesOn() ? 8 : 3).join(" ").slice(0, pictureTemplatesOn() ? 900 : 400);
   return [
     `id: ${beat.id}`,
     `title: ${beat.title}`,
@@ -93,14 +110,16 @@ export async function choosePictures(
   let ranking: string[];
   try {
     const user = `LECTURE: ${topic}\n\nBOARDS:\n${candidates.map((b) => describe(b, planned.get(b.id))).join("\n\n")}`;
-    const reply = await jsonCall(openai, MODEL, PROMPT, user, 3000);
+    const reply = await jsonCall(openai, MODEL, PROMPT, user, 4000);
     costUsd = reply.costUsd;
     const json = reply.json as { boards?: unknown[]; ranking?: unknown[] };
     decisions = (Array.isArray(json?.boards) ? json.boards : []).flatMap((raw) => {
       const r = (raw ?? {}) as Record<string, unknown>;
       if (typeof r.id !== "string") return [];
       const parts = Array.isArray(r.parts) ? r.parts.filter((p): p is string => typeof p === "string" && p.trim().length > 0).slice(0, 5) : [];
-      return [{ id: r.id, picture: r.picture === true, why: typeof r.why === "string" ? r.why.slice(0, 120) : "", ...(typeof r.show === "string" && r.show.trim() ? { show: r.show.trim().slice(0, 300) } : {}), ...(parts.length ? { parts } : {}) }];
+      const template = templateFrom(r.template);
+      const alt = templateFrom(r.alt);
+      return [{ id: r.id, picture: r.picture === true, why: typeof r.why === "string" ? r.why.slice(0, 120) : "", ...(typeof r.show === "string" && r.show.trim() ? { show: r.show.trim().slice(0, 300) } : {}), ...(parts.length ? { parts } : {}), ...(template ? { template } : {}), ...(alt ? { alt } : {}) }];
     });
     ranking = (Array.isArray(json?.ranking) ? json.ranking : []).filter((id): id is string => typeof id === "string");
   } catch (error) {
@@ -128,6 +147,7 @@ export async function choosePictures(
         plannedFigure: undefined,
         visualType: "thing" as const,
         brief: `${beat.brief ?? ""}${show}`.trim(),
+        ...(pictureTemplatesOn() && templateFrom(d.template) ? { pictureTemplate: templateFrom(d.template), pictureTemplateAlt: templateFrom(d.alt), pictureTemplateWhy: d.why } : {}),
         ...(d.parts?.length ? { objects: [...new Set([...d.parts, ...(beat.objects ?? [])])].slice(0, 8) } : {}),
       };
     }
@@ -152,5 +172,8 @@ export async function choosePictures(
       notes.push(`#${beat.id} no picture → ${beat.stage} (over ${MAX_TYPED_PICTURES})`);
     }
   }
-  return { beats: out, costUsd, log: `${chosen.size} picture(s): ${notes.join(" | ") || "none needed"}`, decisions };
+  // No two picture boards in a row move the same way (lib/canvas/pictureMotion.ts).
+  const varied = varyTemplates(out);
+  const moves = varied.filter((b) => b.stage === "illustration" && b.pictureTemplate).map((b) => `#${b.id} ${b.pictureTemplate}`);
+  return { beats: varied, costUsd, log: `${chosen.size} picture(s): ${notes.join(" | ") || "none needed"}${moves.length ? ` · motion: ${moves.join(", ")}` : ""}`, decisions };
 }

@@ -44,6 +44,13 @@ const PRICES: Record<string, Price> = {
   // gpt-image-2 (course-lesson pictures, owner 2026-10-24): $5 text in, $30 image out per 1M tokens — the
   // rate most listings agree on (OpenAI's own page did not load); medium 1536x1024 measured ≈ $0.046.
   "gpt-image-2": { input: 5.0, output: 30.0 },
+  // Gemini Nano Banana 2 Lite through OpenRouter (typed-lecture pictures, owner 2026-12-09): $0.25 in, $30 per 1M image
+  // tokens out (OpenRouter's list, 2026-12-09); a 1K picture is ~1,120 tokens ≈ $0.034. OpenRouter returns the real
+  // cost with each picture, which is what is counted; this rate is only the fallback.
+  "google/gemini-3.1-flash-lite-image": { input: 0.25, output: 30.0 },
+  // MAI-Image-2.7 Flash through OpenRouter (typed-lecture pictures from 2026-12-09): ~$10 per 1M image tokens out (OpenRouter's
+  // list); measured $0.0087–0.0090 a 1152x768 picture. The real cost comes back with each picture; this is the fallback.
+  "microsoft/mai-image-2.7-flash": { input: 1.75, output: 10.0 },
   "text-embedding-3-small": { input: 0.02, output: 0 },
   // Narration. Text input and AUDIO output tokens, from the speech endpoint's SSE usage event.
   // Checked 2026-09-18 on developers.openai.com/api/docs/pricing.
