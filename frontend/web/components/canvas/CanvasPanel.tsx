@@ -972,7 +972,47 @@ function pictureTemplateOf(spec: CanvasBoardSpec, live: boolean): Extract<BoardT
  * part is wiped in, left to right like a pen writing, on the sentence that teaches it, with a pen line under the part
  * being taught. Once the last part's sentence is said the whole slide shows. Reduced motion: the whole slide at once.
  */
-function SlideReveal({ mark, shownThrough, sentenceProgress, reducedMotion }: { mark: Extract<Mark, { type: "picture" }>; shownThrough: number; sentenceProgress: number; reducedMotion: boolean }) {
+/**
+ * A teacher's slide on the board. A portrait page taller than the board (mark.window) is seen through the board as a
+ * window that glides to the part being taught — near the top while the first part is taught, down the page as Aria
+ * goes — with a slim bar showing where on the page she is. A finished board is shown from the top (its covers too).
+ */
+function SlideReveal(props: { mark: Extract<Mark, { type: "picture" }>; shownThrough: number; sentenceProgress: number; reducedMotion: boolean }) {
+  const { mark, shownThrough, reducedMotion } = props;
+  const clipId = `slide-window-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const win = mark.window;
+  if (!win) return <SlideRevealInner {...props} />;
+  const { rect } = mark;
+  const parts = (mark.reveal ?? []).filter((r) => r.s >= 0);
+  const finished = !Number.isFinite(shownThrough) || shownThrough > (mark.lastS ?? 0) + 50;
+  const now = parts.filter((r) => r.s === shownThrough);
+  const before = parts.filter((r) => r.s < shownThrough);
+  const focus = finished ? [] : now.length ? now : before.length ? before.filter((r) => r.s === Math.max(...before.map((b) => b.s))) : [];
+  const maxOff = Math.max(0, rect.y + rect.h - (win.y + win.h));
+  const top = focus.length ? Math.min(...focus.map((r) => r.rect.y)) : rect.y;
+  const bottom = focus.length ? Math.max(...focus.map((r) => r.rect.y + r.rect.h)) : rect.y;
+  // The part sits a little above the middle of the board (a tall part: its top in view).
+  const offset = Math.round(Math.max(0, Math.min(maxOff, bottom - top > win.h * 0.8 ? top - win.y - 12 : (top + bottom) / 2 - (win.y + win.h * 0.45))));
+  const thumb = Math.max(24, (win.h / rect.h) * win.h);
+  return (
+    <g data-slide-window={offset}>
+      <clipPath id={clipId}><rect x={win.x} y={win.y} width={win.w} height={win.h} rx={8} /></clipPath>
+      <g clipPath={`url(#${clipId})`}>
+        <g style={{ transform: `translateY(${-offset}px)`, transition: reducedMotion ? undefined : "transform 900ms cubic-bezier(.4,0,.2,1)" }}>
+          <SlideRevealInner {...props} offset={offset} />
+        </g>
+      </g>
+      {maxOff > 0 && (
+        <g aria-hidden="true" opacity={0.55}>
+          <rect x={win.x + win.w - 5} y={win.y + 6} width={3} height={win.h - 12} rx={1.5} fill="#ffffff" opacity={0.18} />
+          <rect x={win.x + win.w - 5} y={win.y + 6 + ((win.h - 12 - thumb) * offset) / maxOff} width={3} height={thumb} rx={1.5} fill="#ffffff" style={{ transition: reducedMotion ? undefined : "y 900ms cubic-bezier(.4,0,.2,1)" }} />
+        </g>
+      )}
+    </g>
+  );
+}
+
+function SlideRevealInner({ mark, shownThrough, sentenceProgress, reducedMotion, offset = 0 }: { mark: Extract<Mark, { type: "picture" }>; shownThrough: number; sentenceProgress: number; reducedMotion: boolean; offset?: number }) {
   const { rect } = mark;
   const all = reducedMotion || shownThrough > (mark.lastS ?? 0);
   // Each copy its own mask: the board is drawn more than once (a hidden copy too), and a shared id made the browser
@@ -1015,7 +1055,7 @@ function SlideReveal({ mark, shownThrough, sentenceProgress, reducedMotion }: { 
       {/* Where the slide's words and pictures are (the tutor stands beside them, never on them); drawn as nothing. */}
       {/* (Not the parts already on the slide before — on a build-up they are the whole rest of the slide, and she had
           nowhere to stand.) */}
-      {(mark.reveal ?? []).map((r, i) => r.s < 0 ? null : <rect key={`ink${i}`} data-slide-ink="" x={r.rect.x} y={r.rect.y} width={r.rect.w} height={r.rect.h} fill="none" stroke="none" pointerEvents="none" />)}
+      {(mark.reveal ?? []).map((r, i) => r.s < 0 || (mark.window && (r.rect.y + r.rect.h - offset < mark.window.y || r.rect.y - offset > mark.window.y + mark.window.h)) ? null : <rect key={`ink${i}`} data-slide-ink="" x={r.rect.x} y={r.rect.y} width={r.rect.w} height={r.rect.h} fill="none" stroke="none" pointerEvents="none" />)}
     </g>
   );
 }

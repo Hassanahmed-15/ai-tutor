@@ -39,7 +39,7 @@ export type Mark =
   | { type: "note"; id: string; lines: string[]; x: number; y: number; size: number; s: number; bullet: Pt; /** Rolled off the column when a later note takes its slot (sentence number). */ until?: number; /** A written course board's line number, drawn in place of the bullet. */ num?: number; /** An equation, typeset by KaTeX within `w`. */ tex?: string; w?: number }
   | { type: "node"; id: string; cx: number; cy: number; r: number; icon?: CanvasIcon; label: string; sub?: string; color: string; s: number; glow?: string; labelY: number; labelSize: number; becomes?: Becomes }
   | { type: "arrow"; id: string; p0: Pt; c: Pt; p1: Pt; label?: string; labelAt: Pt; s: number; flow: boolean; rate?: string; color: string }
-  | { type: "picture"; id: string; rect: Rect; src?: string; paper?: string; s: number; subject: string; /** White on black, straight on the board (IllustrationStage.onBoard). */ onBoard?: boolean; /** A teacher's own slide, shown whole (IllustrationStage.slide). */ slide?: boolean; /** Its parts, wiped in on their sentences (on the board), with a named part's exact printed lines. */ reveal?: Array<{ rect: Rect; s: number; lines?: Rect[] }>; /** The slide's last sentence: after it, the whole slide shows. */ lastS?: number; /** A build-up: the slide before, under it until the new step comes in. */ prevSrc?: string }
+  | { type: "picture"; id: string; rect: Rect; src?: string; paper?: string; s: number; subject: string; /** White on black, straight on the board (IllustrationStage.onBoard). */ onBoard?: boolean; /** A teacher's own slide, shown whole (IllustrationStage.slide). */ slide?: boolean; /** Its parts, wiped in on their sentences (on the board), with a named part's exact printed lines. */ reveal?: Array<{ rect: Rect; s: number; lines?: Rect[] }>; /** The slide's last sentence: after it, the whole slide shows. */ lastS?: number; /** A build-up: the slide before, under it until the new step comes in. */ prevSrc?: string; /** A portrait slide taller than the board: the part of the board it is seen through (it glides to the part being taught). */ window?: Rect }
   /** A course board's line from a note to the part of the picture it names, shown while that note's sentence is said. */
   | { type: "partLink"; id: string; from: Pt; to: Pt; s: number; until?: number }
   | { type: "part"; id: string; cx: number; cy: number; name: string; s: number; /** Its printed label on the picture (PicturePart.labelBox). */ label?: Rect }
@@ -1844,14 +1844,18 @@ function layoutFigure(stage: FigureStage, box: Rect, marks: Mark[], add: Add) {
 function layoutIllustration(stage: IllustrationStage, box: Rect, marks: Mark[], add: Add) {
   // A slide keeps its own shape, as large as the board allows; a picture is 3:2.
   const aspect = stage.slide && Number.isFinite(stage.slide.aspect) && stage.slide.aspect > 0.2 && stage.slide.aspect < 5 ? stage.slide.aspect : 1.5;
-  const w = Math.min(box.w, (box.h - (stage.slide ? 0 : 10)) * aspect);
+  // A PORTRAIT PAGE (a teacher's vertical PDF) fitted whole was a thin strip in the middle of a wide board (owner
+  // 2026-12-12: "too zoomed out — fit it like a horizontal PDF"). It is shown at nearly the board's width instead, the
+  // board a window onto it that glides to the part being taught (CanvasPanel SlideReveal). Only when its parts are known.
+  const portrait = Boolean(stage.slide?.reveal?.length) && aspect < 0.95;
+  const w = portrait ? box.w * 0.88 : Math.min(box.w, (box.h - (stage.slide ? 0 : 10)) * aspect);
   const h = w / aspect;
-  const rect = { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2 - (stage.slide ? 0 : 4), w, h };
+  const rect = portrait ? { x: box.x + (box.w - w) / 2, y: box.y, w, h } : { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2 - (stage.slide ? 0 : 4), w, h };
   const reveal = stage.slide?.reveal?.length
     ? stage.slide.reveal.map((r) => ({ rect: { x: rect.x + r.x * rect.w, y: rect.y + r.y * rect.h, w: r.w * rect.w, h: r.h * rect.h }, s: r.s, ...(r.lines?.length ? { lines: r.lines.map((l) => ({ x: rect.x + l.x * rect.w, y: rect.y + l.y * rect.h, w: l.w * rect.w, h: l.h * rect.h })) } : {}) }))
     : undefined;
-  marks.push({ type: "picture", id: "picture", rect, src: stage.src, paper: stage.paper, s: 0, subject: stage.subject, ...(stage.onBoard ? { onBoard: true } : {}), ...(stage.slide ? { slide: true } : {}), ...(stage.slide?.prevSrc ? { prevSrc: stage.slide.prevSrc } : {}), ...(reveal ? { reveal, lastS: Math.max(...reveal.map((r) => r.s)) } : {}) });
-  add("picture", rect, 0);
+  marks.push({ type: "picture", id: "picture", rect, src: stage.src, paper: stage.paper, s: 0, subject: stage.subject, ...(stage.onBoard ? { onBoard: true } : {}), ...(stage.slide ? { slide: true } : {}), ...(stage.slide?.prevSrc ? { prevSrc: stage.slide.prevSrc } : {}), ...(reveal ? { reveal, lastS: Math.max(...reveal.map((r) => r.s)) } : {}), ...(portrait ? { window: box } : {}) });
+  add("picture", portrait ? box : rect, 0);
 
   const placed: Rect[] = [];
   const parts = stage.parts.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
