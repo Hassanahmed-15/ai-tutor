@@ -183,9 +183,7 @@ export function SlidesDialog({ onClose, initialFile }: { onClose: () => void; in
               <button type="button" role="radio" aria-checked={fidelity === "reference"} onClick={() => setFidelity("reference")} className={radio(fidelity === "reference")}><span className="text-[0.9rem] font-semibold">Aria may add examples</span></button>
             </div>
             <div className="mt-5 flex gap-2">
-              <button type="button" onClick={() => void make()} disabled={Boolean(busy) || !title.trim()} className="flex-1 rounded-full bg-[var(--accent)] py-3 text-[0.98rem] font-semibold text-[var(--accent-on)] disabled:opacity-50" data-slides-make="">{busy ?? "Make the lesson"}</button>
-              <button type="button" onClick={() => setPages(null)} disabled={Boolean(busy)} className="rounded-full border border-[var(--border-strong)] px-5 py-3 text-[0.92rem]">Other slides</button>
-            </div>
+              <button type="button" onClick={() => void make()} disabled={Boolean(busy) || !title.trim()} className="flex-1 rounded-full bg-[var(--accent)] py-3 text-[0.98rem] font-semibold text-[var(--accent-on)] disabled:opacity-50" data-slides-make="">{busy ?? "Make the lesson"}</button>            </div>
           </>
         )}
         {error && <p role="alert" className="mt-3 text-[0.88rem] text-[var(--danger)]">{error}</p>}
