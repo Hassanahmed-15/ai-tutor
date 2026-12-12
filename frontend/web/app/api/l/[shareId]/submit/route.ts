@@ -52,7 +52,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ shareId
   if (marking !== "teacher") {
     void withSpendScope({ tag: `teach-${shareId}`, kind: "questions", userId: share.teacherId }, async () => {
       try {
-        const ai = await gradeExam(exam, answers, pages);
+        // splitParts: a one-box question marked in pieces is added up (lib/practice/grade.ts; teacher exercises only).
+        const ai = await gradeExam(exam, answers, pages, { splitParts: true });
         await saveSubmission({ ...sub, ai, status: statusAfterAi(marking), ...(marking === "ai" ? { releasedAt: new Date().toISOString() } : {}) });
         console.log(`[teach-exercise] ${shareId} ${me.id.slice(0, 8)} marked ${ai.total}/${ai.max}, $${ai.costUsd.toFixed(4)}`);
       } catch (e) {

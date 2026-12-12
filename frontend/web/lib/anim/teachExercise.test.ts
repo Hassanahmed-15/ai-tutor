@@ -71,3 +71,26 @@ test("a teacher's own sheet: a written answer goes on paper only when the questi
   assert.deepEqual(cleanQuestions(raw, "Hashing", { paperOnlyWhenAsked: true }).map((q) => q.answerOn), ["screen", "paper"]);
   assert.deepEqual(cleanQuestions(raw, "Hashing").map((q) => q.answerOn), ["paper", "paper"], "Aria's own sheets keep her choice");
 });
+
+test("'questions like mine' never returns the teacher's own question", async () => {
+  const { copiedFromSheet } = await import("../teach/exerciseRules");
+  const sheet = "Hashing worksheet\n\n1. A hash table has 7 slots and uses h(k) = k mod 7. In which slot does the key 23 go? [1]\n\n2. Keys 15 and 22 are inserted using linear probing with h(k) = k mod 7. Give the slot of each key. [2]";
+  const q = (stem: string) => ({ stem, parts: [{ label: "", text: "", marks: 1 }], options: undefined });
+  const got = copiedFromSheet([
+    q("A hash table has 7 slots, numbered 0 to 6, and uses $h(k)=k\\bmod 7$. In which slot does the key 23 go?"),
+    q("A hash table has 11 slots and uses $h(k)=k\\bmod 11$. Keys 36 and 47 are inserted with linear probing. Give each key's slot."),
+  ] as never, sheet);
+  assert.deepEqual(got, [0]);
+});
+
+test("a photo's transcript with bold numbering still finds the copy; a 3-choice question keeps its choices", async () => {
+  const { copiedFromSheet, cleanQuestions } = await import("../teach/exerciseRules");
+  const sheet = "**Hashing worksheet**\n**1.** A hash table has 7 slots and uses h(k) = k mod 7. In which slot does the key 23 go? [1]\n**2.** Keys 15 and 22 are inserted with linear probing. [2]";
+  const q = { stem: "A hash table has 7 slots numbered 0 to 6 and uses $h(k)=k\\bmod 7$. In which slot does the key 23 go?", parts: [{ label: "", text: "", marks: 1 }] };
+  assert.deepEqual(copiedFromSheet([q] as never, sheet), [0]);
+  const out = cleanQuestions({ questions: [{ style: "mcq", stem: "Which of these is NOT a collision-handling method?", options: { A: "linear probing", B: "quadratic probing", C: "binary search" }, parts: [{ label: "", marks: 1, text: "" }], scheme: { answer: "C", points: [{ label: "", text: "C", marks: 1 }] } }] }, "Hashing", { paperOnlyWhenAsked: true });
+  assert.equal(out[0].style, "short");
+  assert.match(out[0].stem, /C\) binary search/);
+  const printed = cleanQuestions({ questions: [{ style: "mcq", stem: "3. Which is NOT a collision-handling method? [1]", options: { A: "linear probing", B: "quadratic probing", C: "binary search" }, scheme: { answer: "C", points: [{ label: "", text: "C", marks: 1 }] } }] }, "Hashing", { paperOnlyWhenAsked: true });
+  assert.equal(printed[0].marks, 1, "the sheet's printed [1] is the question's marks");
+});

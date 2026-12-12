@@ -61,10 +61,19 @@ function questionBrief(q: StoredQuestion): string {
 }
 
 /** A model's marks for one question, made safe: parts clamped to their maxima, the scheme's working shown back. */
-function resultFrom(q: StoredQuestion, m: ModelMark | undefined, studentAnswer: string, photo: boolean): QuestionResult {
+function resultFrom(q: StoredQuestion, m: ModelMark | undefined, studentAnswer: string, photo: boolean, opts: GradeOptions = {}): QuestionResult {
   const byLabel = new Map((m?.parts ?? []).map((p) => [str(p.label, 12), p]));
   const single = q.parts.length === 1 && (m?.parts?.length ?? 0) === 1 ? m!.parts![0] : undefined;
-  const awarded = q.parts.reduce((a, p) => a + clampMark((byLabel.get(p.label) ?? single)?.awarded, p.marks), 0);
+  /*
+   * ONE ANSWER BOX, MARKED IN PIECES (QA 2026-12-12, a teacher's exercise): the model gave a one-part, two-mark question
+   * one entry per mark point, labelled as it liked; no label matched the part's and there was not exactly one entry, so
+   * a fully correct answer got 0/2 under feedback saying it was right. With `splitParts` the entries are added up for
+   * that one part (still clamped to its marks). Teacher exercises pass it; the student app's call is unchanged.
+   */
+  const pieces = opts.splitParts && q.parts.length === 1 && !single && !byLabel.has(q.parts[0].label) && (m?.parts?.length ?? 0) > 1
+    ? m!.parts!.reduce((a, p) => a + (Number(p.awarded) || 0), 0)
+    : null;
+  const awarded = pieces !== null ? clampMark(pieces, q.parts[0].marks) : q.parts.reduce((a, p) => a + clampMark((byLabel.get(p.label) ?? single)?.awarded, p.marks), 0);
   const fe = m?.firstError;
   const firstError = awarded < q.marks && fe && (fe.step || fe.what) ? { step: kind(str(fe.step, 200)), what: kind(str(fe.what, 240)), why: kind(str(fe.why, 300)) } : undefined;
   return {
@@ -84,15 +93,18 @@ function notFound(q: StoredQuestion, why: string): QuestionResult {
   return { id: q.id, awarded: 0, max: q.marks, correct: false, studentAnswer: "", feedback: why, correctWorking: q.scheme.working };
 }
 
-async function markTyped(qs: Array<{ q: StoredQuestion; text: string }>): Promise<{ results: QuestionResult[]; costUsd: number }> {
+/** How a caller wants marking done. `splitParts`: a one-part question's split-up marks are added up (see resultFrom). */
+export type GradeOptions = { splitParts?: boolean };
+
+async function markTyped(qs: Array<{ q: StoredQuestion; text: string }>, opts: GradeOptions = {}): Promise<{ results: QuestionResult[]; costUsd: number }> {
   if (!qs.length) return { results: [], costUsd: 0 };
   const user = qs.map(({ q, text }) => `${questionBrief(q)}\n  STUDENT'S TYPED ANSWER: ${text}`).join("\n\n");
   const { json, costUsd } = await practiceJson<{ marks?: ModelMark[] }>(TYPED, user, { what: "practice exam typed marking", maxTokens: 3000 + 900 * qs.length, ms: 90_000 });
   const marks = json.marks ?? [];
-  return { results: qs.map(({ q, text }) => resultFrom(q, marks.find((m) => m.id === q.id), text, false)), costUsd };
+  return { results: qs.map(({ q, text }) => resultFrom(q, marks.find((m) => m.id === q.id), text, false, opts)), costUsd };
 }
 
-async function markPaper(qs: StoredQuestion[], pages: string[]): Promise<{ results: QuestionResult[]; costUsd: number }> {
+async function markPaper(qs: StoredQuestion[], pages: string[], opts: GradeOptions = {}): Promise<{ results: QuestionResult[]; costUsd: number }> {
   if (!qs.length) return { results: [], costUsd: 0 };
   if (!pages.length) return { results: qs.map((q) => notFound(q, "No photo of your paper answers was sent. Scan your pages to get these marked.")), costUsd: 0 };
   const content: OpenAI.Chat.ChatCompletionContentPart[] = [
@@ -106,7 +118,7 @@ async function markPaper(qs: StoredQuestion[], pages: string[]): Promise<{ resul
       const m = marks.find((x) => x.id === q.id || x.id === `q${q.n}`);
       const answer = str(m?.studentAnswer, 3000);
       if (!m || m.found === false || !answer) return notFound(q, "No answer found on your pages.");
-      return resultFrom(q, m, answer, true);
+      return resultFrom(q, m, answer, true, opts);
     }),
     costUsd,
   };
@@ -116,7 +128,7 @@ async function markPaper(qs: StoredQuestion[], pages: string[]): Promise<{ resul
  * The whole exam marked. `pages` are the paper's photos as data URLs (from lib/pageImageStore). Written questions
  * with nothing typed are looked for on the pages too, so a student who wrote a short answer on paper is still marked.
  */
-export async function gradeExam(exam: StoredExam, answers: Answers, pages: string[]): Promise<ExamResult> {
+export async function gradeExam(exam: StoredExam, answers: Answers, pages: string[], opts: GradeOptions = {}): Promise<ExamResult> {
   const results = new Map<string, QuestionResult>();
   const typed: Array<{ q: StoredQuestion; text: string }> = [];
   const paper: StoredQuestion[] = [];
@@ -126,7 +138,7 @@ export async function gradeExam(exam: StoredExam, answers: Answers, pages: strin
     else if (q.answerOn === "screen" && str(a.text, 4000)) typed.push({ q, text: str(a.text, 4000) });
     else paper.push(q);
   }
-  const [t, p] = await Promise.all([markTyped(typed), markPaper(paper, pages)]);
+  const [t, p] = await Promise.all([markTyped(typed, opts), markPaper(paper, pages, opts)]);
   for (const r of [...t.results, ...p.results]) results.set(r.id, r);
   // A short question left blank and not on the pages either: say it plainly.
   for (const q of paper) {

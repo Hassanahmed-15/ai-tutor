@@ -79,7 +79,7 @@ export function cleanQuestions(raw: unknown, topic: string, rules: { paperOnlyWh
   for (const item of list) {
     if (!item || typeof item !== "object" || out.length >= 15) continue;
     const q = item as Record<string, unknown>;
-    const stem = str(q.stem, 2000);
+    let stem = str(q.stem, 2000);
     if (stem.length < 3) continue;
     // The same question twice (a sheet read twice, a model repeating itself) is kept once.
     const key = stem.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -90,6 +90,10 @@ export function cleanQuestions(raw: unknown, topic: string, rules: { paperOnlyWh
     const partsText = Array.isArray(q.parts) ? (q.parts as unknown[]).map((p) => (p && typeof p === "object" ? str((p as Record<string, unknown>).text, 1200) : "")).join(" ") : "";
     const wantsPaper = q.style === "worked" && (!rules.paperOnlyWhenAsked || ASKS_FOR_PAPER.test(`${stem} ${partsText}`));
     const style: Style = q.style === "mcq" && optionsOk ? "mcq" : wantsPaper ? "worked" : optionsOk && q.style !== "short" && q.style !== "worked" ? "mcq" : "short";
+    // A teacher's multiple choice with fewer than four choices (the practice paper shows exactly A–D): its choices stay
+    // in the question for the student to see, answered by its letter, rather than vanishing (QA 2026-12-12).
+    const shortChoices = style === "short" && opts ? KEYS.filter((k) => str(opts[k], 400)).map((k) => `${k}) ${str(opts[k], 400)}`) : [];
+    if (shortChoices.length >= 2 && !shortChoices.every((c) => stem.includes(c.slice(3)))) stem = `${stem}\n${shortChoices.join("   ")}\n(Write the letter of your answer.)`;
     const n = out.length + 1;
     const id = `q${n}`;
     const difficulty: Difficulty = q.difficulty === "easy" || q.difficulty === "hard" ? q.difficulty : "medium";
@@ -115,6 +119,10 @@ export function cleanQuestions(raw: unknown, topic: string, rules: { paperOnlyWh
       return [{ label: str(x.label, 6), marks: int(x.marks, 1, 12, 1), text: str(x.text, 1200) }];
     }).slice(0, 6);
     if (!parts.length) parts = [{ label: "", marks: int(q.marks, 1, 12, style === "worked" ? 4 : 2), text: "" }];
+    // The teacher's own sheet (read exactly): a one-part question's printed marks ("[1]") are its marks, whatever the
+    // reading guessed (a three-choice question became 2 marks with a 1-mark scheme; QA 2026-12-12).
+    const printed = rules.paperOnlyWhenAsked && parts.length === 1 ? stem.match(/\[(\d{1,2})\](?![\s\S]*\[\d{1,2}\])/) : null;
+    if (printed) parts = [{ ...parts[0], marks: int(Number(printed[1]), 1, 12, parts[0].marks) }];
     const marks = parts.reduce((t, p) => t + p.marks, 0);
     let points = (Array.isArray(s.points) ? s.points : []).flatMap((p) => {
       if (!p || typeof p !== "object") return [];
@@ -186,4 +194,35 @@ export function leaderboard(views: Array<{ studentId: string; name: string; perc
     r.rank = rank;
   });
   return rows;
+}
+
+/**
+ * "QUESTIONS LIKE MINE" MUST NOT BE MINE (QA 2026-12-12: the writer, told never to copy, still returned the teacher's
+ * own "key 23, h(k) = k mod 7" as question 1). The teacher's sheet split into its questions; a written question that
+ * reuses one's numbers is a copy (its index returned) and is written again.
+ */
+export function copiedFromSheet(questions: Array<Pick<StoredQuestion, "stem" | "parts" | "options">>, sheet: string): number[] {
+  const words = (t: string) => new Set(t.toLowerCase().replace(/\$[^$]*\$/g, " ").match(/[a-z]{4,}/g) ?? []);
+  const numbers = (t: string) => new Set((t.match(/\d+(?:\.\d+)?/g) ?? []).filter((n) => n.length > 0));
+  // Its questions, however the file came through: numbered ("1.", "1)", "Q1", "**1.**" from a photo's transcript) or
+  // paragraphs between blank lines.
+  const plain = sheet.replace(/[*_#`]/g, "");
+  const numbered = plain.split(/\n\s*(?=(?:Q(?:uestion)?\s*)?\d{1,2}[.):]\s)/i);
+  const chunks = [...numbered, ...plain.split(/\n\s*\n/)].map((c) => c.replace(/^\s*(?:Q(?:uestion)?\s*)?\d{1,2}[.):]\s*/i, "")).filter((c) => c.trim().length > 15 && c.length < 1200);
+  const out: number[] = [];
+  questions.forEach((q, i) => {
+    const text = `${q.stem} ${q.parts.map((p) => p.text).join(" ")} ${Object.values(q.options ?? {}).join(" ")}`;
+    const qw = words(text), qn = numbers(text.replace(/\[\d+\]/g, ""));
+    const copy = chunks.some((c) => {
+      const cw = words(c), cn = numbers(c.replace(/\[\d+\]/g, ""));
+      const sharedWords = [...qw].filter((w) => cw.has(w)).length / Math.max(1, Math.min(qw.size, cw.size));
+      // A question in the same style shares the topic's words ("hash table", "linear probing"): only reused NUMBERS
+      // make it a copy — all of a question's own numbers, or most words together with half of them.
+      const sharedNumbers = cn.size >= 2 && [...cn].every((n) => qn.has(n));
+      const someNumbers = cn.size > 0 && [...cn].filter((n) => qn.has(n)).length >= Math.ceil(cn.size / 2);
+      return sharedNumbers || (sharedWords >= 0.85 && someNumbers);
+    });
+    if (copy) out.push(i);
+  });
+  return out;
 }
