@@ -74,12 +74,15 @@ export function BuildView({ title, cards, total, complete, onOpen, onPreview, on
                     <div className={`h-full w-full ${c.state === "making" ? "animate-pulse bg-[linear-gradient(110deg,transparent_30%,rgba(139,92,246,0.18)_50%,transparent_70%)]" : ""}`} />
                   )}
                   {c.made && <span className="absolute right-2 top-2 rounded-full bg-[var(--accent)] px-2 py-0.5 text-[0.66rem] font-bold text-[var(--accent-on)]" data-build-made={c.made}>{c.made === "added" ? "New" : "Changed"}</span>}
-                  <span className={`absolute left-2 top-2 grid size-6 place-items-center rounded-full text-[0.72rem] font-bold tabular-nums ${c.state === "ready" ? "bg-[var(--accent)] text-[var(--accent-on)]" : "bg-black/60 text-white"}`}>{c.index + 1}</span>
                   {c.state === "making" && <span className="absolute inset-x-0 bottom-0 flex items-center gap-1.5 bg-black/60 px-2.5 py-1.5 text-[0.75rem] text-white"><Loader2 size={12} className="animate-spin" aria-hidden="true" /> {c.image ? "Explaining…" : "Drawing…"}</span>}
                   {c.state === "ready" && <span className="absolute inset-0 grid place-items-center bg-black/0 opacity-0 transition group-hover:bg-black/35 group-hover:opacity-100"><Play size={26} className="text-white" aria-hidden="true" /></span>}
                   {c.state === "failed" && <span className="absolute inset-x-0 bottom-0 bg-[var(--danger)] px-2.5 py-1 text-[0.75rem] text-white">Could not be made</span>}
                 </div>
-                <p className={`mt-1.5 line-clamp-2 text-[0.85rem] ${c.state === "waiting" ? "text-[var(--text-faint)]" : ""}`}>{c.title}</p>
+                {/* The board's number beside its name, not on the picture: there it covered the start of the board's own heading. */}
+                <p className={`mt-1.5 flex items-start gap-1.5 text-[0.85rem] ${c.state === "waiting" ? "text-[var(--text-faint)]" : ""}`}>
+                  <span className={`mt-px grid size-5 shrink-0 place-items-center rounded-full text-[0.68rem] font-bold tabular-nums ${c.state === "ready" ? "bg-[var(--accent)] text-[var(--accent-on)]" : "bg-[var(--surface-2)] text-[var(--text-muted)]"}`}>{c.index + 1}</span>
+                  <span className="line-clamp-2">{c.title}</span>
+                </p>
               </button>
             </li>
           ))}
