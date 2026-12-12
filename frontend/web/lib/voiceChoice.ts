@@ -10,8 +10,19 @@ const KEY = "aria.voice";
  * the teacher's voice, whatever voice the student chose; and reuses the narration already made for it). Not stored.
  */
 let forced: string | null = null;
-export function forceVoice(key: string | null): void {
+let forcedName: string | null = null;
+/** `name`: who that voice is, when it is a teacher's own cloned voice ("v-<id>"), so the lesson names them, not Aria. */
+export function forceVoice(key: string | null, name?: string | null): void {
   forced = key;
+  forcedName = key && /^v-[a-z0-9]{6,21}$/.test(key) && name?.trim() ? name.trim().slice(0, 60) : null;
+}
+
+/**
+ * THE TEACHER WHOSE OWN VOICE IS SPEAKING (owner, 2026-12-12: "I have saved my voice and using it so ideally instead of
+ * Aria, Zara my name … should be used"): their name while a lesson made in their cloned voice plays, else null.
+ */
+export function forcedSpeakerName(): string | null {
+  return forced ? forcedName : null;
 }
 
 export function voiceChoice(): string | null {

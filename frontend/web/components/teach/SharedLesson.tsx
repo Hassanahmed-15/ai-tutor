@@ -40,7 +40,7 @@ export function SharedLesson({ shareId }: { shareId: string }) {
     const preview = (() => { try { return new URLSearchParams(window.location.search).get("preview") === "1"; } catch { return false; } })();
     fetch(`/api/l/${encodeURIComponent(shareId)}${preview ? "?preview=1" : ""}`, { cache: "no-store" })
       .then(async (r) => { const d = await r.json().catch(() => null); if (!r.ok) throw new Error(d?.error || "This lesson could not be opened."); return d as Lesson; })
-      .then((d) => { setLesson(d); setStatus(d.submission?.status ?? null); forceVoice(d.voice); })
+      .then((d) => { setLesson(d); setStatus(d.submission?.status ?? null); forceVoice(d.voice, d.teacherName); })
       .catch((e) => setError(e instanceof Error ? e.message : "This lesson could not be opened."));
     return () => forceVoice(null);
   }, [shareId]);

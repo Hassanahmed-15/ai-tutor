@@ -155,6 +155,7 @@ export function TeacherShell({ active, children }: { active: Section; children: 
               <ChatPlanner
                 key={plan.key}
                 mode="lesson"
+                speakerName={profile?.lessonVoice === "own" && profile.voice && profile.displayName?.trim() ? profile.displayName.trim() : undefined}
                 turn={teacherTurn}
                 title="Plan a lesson for your class"
                 greeting="What are you teaching? Give me the topic and the class, or add your notes or slides."

@@ -32,6 +32,8 @@ const isPhotoFile = (f: File) => /^image\//i.test(f.type) || /\.(jpe?g|png|webp|
 export type PhonePanelProps = { onClose: () => void; onDocument: (doc: CapturedDocument) => void; purpose?: "lesson" | "answers" };
 
 export type ChatPlannerProps = {
+  /** Who the student or teacher is talking to, by name, in place of the chosen teacher's (a teacher's own voice: their name). */
+  speakerName?: string;
   mode: PlannerMode;
   /** The student's first words (the home page's box): sent at once as their first turn. */
   initialText?: string;
@@ -85,7 +87,7 @@ function isAttachment(x: unknown): x is Attachment {
   return Boolean(x) && typeof x === "object" && typeof (x as Attachment).id === "string" && typeof (x as Attachment).kind === "string" && !(typeof File !== "undefined" && x instanceof File);
 }
 
-function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit, turn = defaultTurn, attach = defaultAttach, learner, PhonePanel = PhoneCapturePanel, prepare, title, saved, onSave, greeting, placeholder }: ChatPlannerProps) {
+function ChatPlannerChat({ speakerName, mode, initialText, initialAttachment, onReady, onExit, turn = defaultTurn, attach = defaultAttach, learner, PhonePanel = PhoneCapturePanel, prepare, title, saved, onSave, greeting, placeholder }: ChatPlannerProps) {
   // A kept chat is checked like a reply (it may be from an older version of the page).
   const [messages, setMessages] = useState<Msg[]>(() => (Array.isArray(saved?.messages) ? saved.messages : [])
     .filter((m) => m && (m.role === "student" || m.role === "aria") && typeof m.text === "string")
@@ -126,7 +128,8 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
     return () => window.removeEventListener("aria:voice-changed", on);
   }, []);
   // A practice test has no teacher (QA 2026-11-29: "Kai" in practice planning): Aria plans it.
-  const teacher = teacherOf(mode === "practice" ? "aria" : slots.teacher ?? voice);
+  const chosen = teacherOf(mode === "practice" ? "aria" : slots.teacher ?? voice);
+  const teacher = speakerName && mode !== "practice" ? { ...chosen, name: speakerName } : chosen;
 
   const latestAria = useMemo(() => [...messages].reverse().find((m) => m.role === "aria"), [messages]);
   const lastIsAria = messages[messages.length - 1]?.role === "aria";
@@ -168,7 +171,7 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
         const timeout = new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
             ctl.abort();
-            reject(new PlannerCallError(`${teacherOf(mode === "practice" ? "aria" : live.current.slots.teacher ?? voiceChoice()).name} is taking too long to answer. Please try again.`));
+            reject(new PlannerCallError(`${(mode !== "practice" && speakerName) || teacherOf(mode === "practice" ? "aria" : live.current.slots.teacher ?? voiceChoice()).name} is taking too long to answer. Please try again.`));
           }, TURN_TIMEOUT_MS);
         });
         // Checked before it is drawn (QA 2026-11-30: a malformed reply crashed the whole page).
@@ -178,9 +181,9 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
         // The server re-read an attachment (a practice example's excerpt): its list replaces ours.
         if (res.attachments?.length) setAttachments(res.attachments);
         const reply = res.reply?.trim() || (res.ui?.kind === "ready" ? "Here's the plan." : "");
-        const speaker = teacherOf(mode === "practice" ? "aria" : res.slots.teacher ?? voiceChoice()).name;
+        const speaker = (mode !== "practice" && speakerName) || teacherOf(mode === "practice" ? "aria" : res.slots.teacher ?? voiceChoice()).name;
         setMessages((m) => [...m, { id: nid("a"), role: "aria", text: reply, ui: res.ui, animate: true, revealed: !reply, speaker }]);
-        setAnnounce(`${teacherOf(mode === "practice" ? "aria" : res.slots.teacher ?? voiceChoice()).name}: ${reply}`);
+        setAnnounce(`${speaker}: ${reply}`);
         // "Start now" means start: the plan card still shows, and the page builds at once.
         if (request.message.startNow && res.ui?.kind === "ready") onReady(result(res.slots));
       } catch (e) {
@@ -197,7 +200,7 @@ function ChatPlannerChat({ mode, initialText, initialAttachment, onReady, onExit
         }
       }
     },
-    [turn, onReady, result, mode],
+    [turn, onReady, result, mode, speakerName],
   );
 
   /** One student turn: their bubble (unless it is a silent Start now), then the request. */

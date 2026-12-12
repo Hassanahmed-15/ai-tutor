@@ -27,7 +27,7 @@ type Snapshot = {
   /** Narrated slides: every slide's own picture from the start, and whether it is explained yet. */
   slides?: Array<{ n: number; image: string; title: string; ready: boolean; made?: "added" | "changed" | null }>;
 };
-type Data = { lesson: TeachLesson; share: Share | null; views: ShareViewRow[]; /** A copy of a colleague's lesson: its frozen boards. */ beats?: Beat[] };
+type Data = { lesson: TeachLesson; share: Share | null; views: ShareViewRow[]; /** A copy of a colleague's lesson: its frozen boards. */ beats?: Beat[]; /** The teacher's name: the speaker when the lesson is in their own voice. */ teacherName?: string };
 type Tab = "boards" | "exercise" | "students" | "insights";
 const TABS: Tab[] = ["boards", "exercise", "students", "insights"];
 
@@ -74,10 +74,11 @@ export function LessonStudio({ id }: { id: string }) {
   useEffect(() => { queueMicrotask(() => { loadLesson().catch((e) => setError(e.message)); }); }, [loadLesson]);
   // The preview speaks in the voice the lesson was made in (its narration is already made in it).
   const lessonVoice = data?.lesson.voice ?? null;
+  const teacherName = data?.teacherName ?? null;
   useEffect(() => {
-    forceVoice(lessonVoice);
+    forceVoice(lessonVoice, teacherName);
     return () => forceVoice(null);
-  }, [lessonVoice]);
+  }, [lessonVoice, teacherName]);
 
   // While it is being made: the boards as they come (the same stream the lesson page listens to).
   // Narrated slides: checked every 3 s until every slide is explained.
@@ -359,7 +360,9 @@ function SlidesChatBox({ lesson, unit, open, draft, setDraft, onSend, sending, e
               <p className="ml-auto max-w-[88%] rounded-[16px] rounded-br-md bg-[var(--surface-2)] px-3 py-2 text-[0.86rem]">{e.instruction}</p>
               <div className="flex max-w-[92%] items-start gap-2">
                 <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)]"><Sparkles size={12} aria-hidden="true" /></span>
-                {e.status === "running" ? (
+                {e.status === "running" && e.waiting ? (
+                  <p className="flex items-start gap-1.5 text-[0.84rem] text-[var(--text-muted)]" data-chat-waiting=""><Loader2 size={13} className="mt-0.5 shrink-0 animate-spin" aria-hidden="true" /> I&apos;ll do this as soon as your {unit === "slide" ? "slides are all explained" : "boards are all made"} ({e.waiting} ready).</p>
+                ) : e.status === "running" ? (
                   <p className="flex items-center gap-1.5 text-[0.84rem] text-[var(--text-muted)]"><Loader2 size={13} className="animate-spin" aria-hidden="true" /> Working on it… {unit === "slide" ? "a new slide takes about a minute" : "a new or redrawn board takes a few minutes, like when the lesson was made"}.</p>
                 ) : e.ok ? (
                   <p className="text-[0.86rem] leading-snug" data-chat-reply="">{e.reply ?? "Done."}</p>

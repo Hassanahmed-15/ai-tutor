@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { voiceChoice } from "@/lib/voiceChoice";
+import { forcedSpeakerName, voiceChoice } from "@/lib/voiceChoice";
 import { teacherOf } from "@/lib/teachers";
 import { asksForPrediction } from "@/lib/canvas/predict";
 import { inCheckBlock, isThinkPrompt, THINK_MS } from "@/lib/canvas/quizFlow";
@@ -743,7 +743,8 @@ export function LessonPlayer({
    * Display only, and the standard lecture only: the other tracks keep "Aria" everywhere.
    */
   const chosenTeacherKey = useSyncExternalStore(subscribeTeacherChoice, voiceChoice, () => null);
-  const tutorName = standardTransitionsEnabled ? teacherOf(chosenTeacherKey).name : "Aria";
+  // A teacher's lesson in their own cloned voice names the teacher (lib/voiceChoice.ts forcedSpeakerName).
+  const tutorName = (chosenTeacherKey && forcedSpeakerName()) || (standardTransitionsEnabled ? teacherOf(chosenTeacherKey).name : "Aria");
   /** "End lesson" pressed before the last board: asks first (UX audit 2026-12-04: it used to end at once). */
   const [endConfirmOpen, setEndConfirmOpen] = useState(false);
   // Stable, so the dialog's focus and Escape handling are set up once, not on every render of the lecture.

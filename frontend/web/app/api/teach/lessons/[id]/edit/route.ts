@@ -3,7 +3,8 @@ import { caller } from "@/lib/teach/server";
 import { getLesson, saveLesson } from "@/lib/teach/store";
 import { reviseBoard } from "@/lib/teach/revise";
 import { cleanInstruction, isSessionId, type BoardRevision } from "@/lib/teach/types";
-import { progressiveSession, replaceProgressiveSession } from "@/lib/progressiveLectureStore";
+import { progressiveBeats, progressiveSession, replaceProgressiveSession } from "@/lib/progressiveLectureStore";
+import { saveSlidesDoc, slidesDoc } from "@/lib/teach/slides";
 import { rewriteCanvasBoard } from "@/lib/progressiveLectureWorker";
 import { withSpendScope } from "@/lib/spend/scope";
 import { runSlideChat } from "@/lib/teach/slideChat";
@@ -97,6 +98,7 @@ async function editSlide(req: Request, teacherId: string, id: string, lesson: No
     let reply: string | undefined;
     let focus: number | null = null;
     try {
+      await waitUntilMade(teacherId, id, Boolean(lesson.slides), at);
       const done = await run(teacherId, id, instruction, open, history);
       reply = done.reply;
       focus = done.focus;
@@ -114,4 +116,60 @@ async function editSlide(req: Request, teacherId: string, id: string, lesson: No
     }
   });
   return NextResponse.json({ lesson: saved, started: { at, sequence: open } }, { status: 202 });
+}
+
+/** The longest a message waits for its lesson to be made before it is tried anyway (and refused with the reason). */
+const QUEUE_MAX_MS = 30 * 60_000;
+/** A deck whose explaining saved nothing for this long has stopped (a restart mid-deck): it is taken as it is. */
+const STALLED_MS = 10 * 60_000;
+
+/** How far the lesson is from being made: null once it can be changed. */
+async function stillMaking(teacherId: string, id: string, slides: boolean): Promise<{ ready: number; total: number } | null> {
+  if (slides) {
+    const doc = await slidesDoc(id);
+    if (!doc || doc.status !== "making") return null;
+    if (Date.now() - Date.parse(doc.updatedAt) > STALLED_MS) {
+      console.warn(`[teach] ${id}: slides still "making" after ${Math.round((Date.now() - Date.parse(doc.updatedAt)) / 60_000)} quiet minutes — taken as they are`);
+      await saveSlidesDoc({ ...doc, status: doc.beats.every(Boolean) ? "ready" : "failed" });
+      return null;
+    }
+    return { ready: doc.beats.filter(Boolean).length, total: doc.pages.length };
+  }
+  const session = await progressiveSession(teacherId, id);
+  if (!session || session.status === "complete" || session.status === "failed") return null;
+  const beats = await progressiveBeats(id);
+  return { ready: beats.filter((b) => b.state === "ready").length, total: Math.max(session.plan.length, beats.length) };
+}
+
+/**
+ * A MESSAGE SENT WHILE THE LESSON IS STILL BEING MADE WAITS ITS TURN (owner, 2026-12-12: "Queue the request"). The deck's
+ * explaining saves the whole deck after each slide, so a change made beside it would be overwritten (or land on the wrong
+ * slide); the message is kept, the studio shows how far along the lesson is ("14 of 20"), and it runs once it is made.
+ */
+async function waitUntilMade(teacherId: string, id: string, slides: boolean, at: string): Promise<void> {
+  const started = Date.now();
+  let shown = "";
+  for (;;) {
+    const left = await stillMaking(teacherId, id, slides).catch(() => null);
+    if (!left || Date.now() - started > QUEUE_MAX_MS) break;
+    const note = `${left.ready} of ${left.total}`;
+    if (note !== shown) {
+      shown = note;
+      await setWaiting(teacherId, id, at, note);
+    }
+    await new Promise((r) => setTimeout(r, 5_000));
+  }
+  if (shown) await setWaiting(teacherId, id, at, undefined);
+}
+
+async function setWaiting(teacherId: string, id: string, at: string, waiting: string | undefined): Promise<void> {
+  const latest = await getLesson(teacherId, id).catch(() => null);
+  if (!latest) return;
+  const edits = latest.edits.map((e) => {
+    if (e.at !== at) return e;
+    const { waiting: _drop, ...rest } = e;
+    void _drop;
+    return waiting ? { ...rest, waiting } : rest;
+  });
+  await saveLesson({ ...latest, edits }).catch(() => undefined);
 }
