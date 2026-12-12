@@ -23,7 +23,7 @@ import { cx } from "./ui";
 
 export type LessonRow = TeachLesson & { students: number; averagePercent: number };
 export type PlanInput = { text?: string; attachment?: AttachInput };
-export type Section = "home" | "lessons" | "classes" | "school";
+export type Section = "home" | "lessons" | "vivas" | "classes" | "school";
 
 type Ctx = {
   profile: TeacherProfile;
@@ -47,6 +47,7 @@ export const BRIEF_KEY = "aria.teach.brief";
 const NAV: Array<{ key: Section; label: string; href: string; icon: typeof Home }> = [
   { key: "home", label: "Home", href: "/teach", icon: Home },
   { key: "lessons", label: "Lessons", href: "/teach/lessons", icon: BookOpen },
+  { key: "vivas", label: "Vivas", href: "/teach/vivas", icon: Mic },
   { key: "classes", label: "Classes", href: "/teach/classes", icon: Users },
   { key: "school", label: "School", href: "/teach/school", icon: School },
 ];

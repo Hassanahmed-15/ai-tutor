@@ -284,6 +284,12 @@ export type UseGeminiLiveTutorOptions = {
   startMuted?: boolean;
   examMode?: boolean;
   examQuestions?: string[];
+  /** Exam mode: the line that opens the session (default: greet and ask question 1). A viva resuming after a dropped
+   * connection passes "carry on from question N" instead. */
+  examOpening?: string;
+  /** Overrides for this session's caps (a teacher's viva may run longer than an oral test). Unset = as before. */
+  maxSessionMs?: number;
+  idleTimeoutMs?: number;
 
   /**
    * Extra tools this session can call, and the handler that runs them.
@@ -1516,7 +1522,7 @@ export function useGeminiLiveTutor(options: UseGeminiLiveTutorOptions) {
     if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
     idleTimerRef.current = setTimeout(() => {
       if (!endedRef.current) teardown("idle");
-    }, IDLE_TIMEOUT_MS);
+    }, optionsRef.current.idleTimeoutMs ?? IDLE_TIMEOUT_MS);
   }, [teardown]);
 
   const executeToolCall = useCallback(async (call: GeminiFunctionCall) => {
@@ -2525,7 +2531,7 @@ export function useGeminiLiveTutor(options: UseGeminiLiveTutorOptions) {
 
       if (!optionsRef.current.alwaysOn) {
         resetIdleTimer();
-        const cap = optionsRef.current.examMode ? EXAM_MAX_SESSION_MS : MAX_SESSION_MS;
+        const cap = optionsRef.current.maxSessionMs ?? (optionsRef.current.examMode ? EXAM_MAX_SESSION_MS : MAX_SESSION_MS);
         maxTimerRef.current = setTimeout(() => teardown("timeout"), cap);
       }
       /*
@@ -2544,7 +2550,7 @@ export function useGeminiLiveTutor(options: UseGeminiLiveTutorOptions) {
       if (optionsRef.current.examMode) {
         markTutorActive();
         session.sendRealtimeInput({
-          text: "Start the oral exam now. Briefly greet the student, then ask question 1 exactly once.",
+          text: optionsRef.current.examOpening ?? "Start the oral exam now. Briefly greet the student, then ask question 1 exactly once.",
         });
       }
     } catch (error) {
