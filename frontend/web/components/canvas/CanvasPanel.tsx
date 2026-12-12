@@ -985,8 +985,8 @@ function SlideReveal(props: { mark: Extract<Mark, { type: "picture" }>; shownThr
   const { rect } = mark;
   const parts = (mark.reveal ?? []).filter((r) => r.s >= 0);
   const finished = !Number.isFinite(shownThrough) || shownThrough > (mark.lastS ?? 0) + 50;
-  const now = parts.filter((r) => r.s === shownThrough);
-  const before = parts.filter((r) => r.s < shownThrough);
+  const now = parts.filter((r) => r.s === shownThrough && !r.quiet);
+  const before = parts.filter((r) => r.s < shownThrough && !r.quiet);
   const focus = finished ? [] : now.length ? now : before.length ? before.filter((r) => r.s === Math.max(...before.map((b) => b.s))) : [];
   const maxOff = Math.max(0, rect.y + rect.h - (win.y + win.h));
   const top = focus.length ? Math.min(...focus.map((r) => r.rect.y)) : rect.y;
@@ -1020,7 +1020,8 @@ function SlideRevealInner({ mark, shownThrough, sentenceProgress, reducedMotion,
   const id = `slide-mask-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   // A part is written in over the first half of its sentence, then stays.
   const amount = (s: number) => (s < shownThrough ? 1 : s === shownThrough ? Math.min(1, Math.max(0, sentenceProgress) * 2.2) : 0);
-  const active = (mark.reveal ?? []).filter((r) => r.s === shownThrough);
+  // Marked: the parts this sentence names — not the quiet lines that only come in beside them.
+  const active = (mark.reveal ?? []).filter((r) => r.s === shownThrough && !r.quiet);
   return (
     <g className="cv-picture" data-no-marker="" data-slide-reveal={all ? "all" : String(shownThrough)}>
       <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} rx={6} fill={mark.paper ?? "#ffffff"} />

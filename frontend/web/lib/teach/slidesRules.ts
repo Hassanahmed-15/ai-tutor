@@ -86,37 +86,99 @@ export function exactRegion(b: Box, lines: SlideLine[]): { box: Box; lines: Box[
 }
 
 /**
+ * A PAGE'S FURNITURE (owner 2026-12-12: the publisher's lines lit up while Aria was on the title): a book's running
+ * header and footer — publisher, ISBN, ©, web addresses, "More information", a lone page number. Shown from the start,
+ * never revealed or marked.
+ */
+export function isFurniture(l: SlideLine): boolean {
+  const t = l.t.trim();
+  if (/^\d{1,4}$/.test(t)) return true;
+  if (/(©|\bcopyright\b|\ball rights reserved\b|\bisbn\b|\b97[89][-‐ ]?\d[-‐\d ]{8,}|\bwww\.|https?:\/\/|\bmore information\b|\buniversity press\b|\bin this web service\b|^excerpt$)/i.test(t)) return true;
+  return false;
+}
+
+const STOP = new Set("the and for are but not you your with this that these those from into onto then than they them their there here what when where which while who whom whose why how have has had was were will would can could should may might must our ours its it's also just very more most some such only each both all any about over under after before again because so as at by in of on or to up is be been being do does did a an we us let lets one two three".split(" "));
+const stem = (w: string) => w.replace(/(ings?|ed|es|s)$/u, "").slice(0, 12) || w;
+/** The words that carry meaning (for matching a sentence to the printed lines it talks about). */
+export function meaningWords(text: string): Set<string> {
+  return new Set(text.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, " ").split(/[\s-]+/).filter((w) => w.length >= 3 && !STOP.has(w)).map(stem).filter((w) => w.length >= 3));
+}
+const shared = (a: Set<string>, b: Set<string>) => { let n = 0; for (const w of a) if (b.has(w)) n++; return n; };
+
+/**
  * WHAT APPEARS ON WHICH SENTENCE (the slide comes alive; owner 2026-12-10). The parts Aria names come in on their
  * sentence; every other printed line comes in with the nearest named part before it in reading order (the title, above
  * them all, on the first sentence); with no named parts the lines are spread over the sentences in order. A slide with
  * no printed lines (a photo of a slide) is uncovered top to bottom, one band a sentence.
+ *
+ * IN STEP WITH WHAT IS SAID (owner 2026-12-12: "what she says is lower or higher on the page, and that part is not
+ * highlighted"). The model's sentence numbers were often one off (its opening link sentence) and the lines it did not
+ * name all piled onto one sentence. So a named part goes to the sentence that uses its printed words when that is clearly
+ * a different one; a sentence left with nothing gets back the part whose words it uses (marked again); lines no
+ * sentence names come in quietly (no pen line, the view does not move to them); a page's furniture is there from the
+ * start.
  */
-export function revealOf(narration: SlideNarration, lines: SlideLine[], /** Lines already on the slide before (a build-up): shown from the start, not revealed again. */ carried: SlideLine[] = []): Array<Box & { s: number; lines?: Box[] }> {
+export function revealOf(narration: SlideNarration, lines: SlideLine[], /** Lines already on the slide before (a build-up): shown from the start, not revealed again. */ carried: SlideLine[] = []): Array<Box & { s: number; lines?: Box[]; quiet?: true }> {
   const n = Math.max(1, narration.sentences.length);
   const round = (v: number) => Number(Math.max(0, Math.min(1, v)).toFixed(4));
   const box = (b: Box, s: number) => ({ x: round(b.x), y: round(b.y), w: round(Math.min(b.w, 1 - b.x)), h: round(Math.min(b.h, 1 - b.y)), s: Math.max(0, Math.min(n - 1, s)) });
+  const furniture = lines.filter(isFurniture);
+  const body = lines.filter((l) => !isFurniture(l));
+  const said = narration.sentences.map(meaningWords);
+  // The sentence a set of printed words belongs to: the model's, unless another uses clearly more of them.
+  const sentenceFor = (words: Set<string>, given: number) => {
+    if (words.size < 2) return given;
+    const scores = said.map((w) => shared(words, w));
+    const best = scores.indexOf(Math.max(...scores));
+    return scores[best] >= 2 && scores[best] >= (scores[given] ?? 0) + 2 ? best : given;
+  };
   const named = narration.regions.map((r) => {
     // Shown: the whole part as named (a card with its background, not just its words); marked: its exact lines.
-    const ex = exactRegion(r.box, lines);
+    const ex = exactRegion(r.box, body);
     const x = Math.min(r.box.x, ex.box.x), y = Math.min(r.box.y, ex.box.y);
     const whole = { x, y, w: Math.max(r.box.x + r.box.w, ex.box.x + ex.box.w) - x, h: Math.max(r.box.y + r.box.h, ex.box.y + ex.box.h) - y };
-    return { ...box(whole, r.s), ...(ex.lines.length ? { lines: ex.lines.map((l) => { const k = box(l, 0); return { x: k.x, y: k.y, w: k.w, h: k.h }; }) } : {}) };
-  });
-  const loose = lines.filter((l) => !narration.regions.some((r) => inside(r.box, l)));
+    const words = meaningWords(body.filter((l) => inside(r.box, l)).map((l) => l.t).join(" "));
+    return { given: r.s, part: { ...box(whole, sentenceFor(words, r.s)), ...(ex.lines.length ? { lines: ex.lines.map((l) => { const k = box(l, 0); return { x: k.x, y: k.y, w: k.w, h: k.h }; }) } : {}) } as Box & { s: number; lines?: Box[]; quiet?: true }, words };
+  }).filter((r) => r.part.w > 0 && r.part.h > 0);
+  const loose = body.filter((l) => !narration.regions.some((r) => inside(r.box, l)));
+  const still = furniture.map((l) => ({ ...box(l, 0), s: -1 }));
   if (!lines.length && !named.length) {
     return Array.from({ length: n }, (_, i) => box({ x: 0, y: i / n, w: 1, h: 1 / n }, i));
   }
   if (!named.length) {
     const sorted = [...loose].sort((a, b) => a.y - b.y || a.x - b.x);
-    return sorted.map((l, k) => box(l, Math.floor((k * n) / sorted.length)));
+    return [...still, ...sorted.map((l, k) => box(l, Math.floor((k * n) / sorted.length)))];
   }
-  const order = [...named.map((r) => ({ y: r.y, x: r.x, s: r.s, named: true as const, b: r })), ...loose.map((l) => ({ y: l.y, x: l.x, s: -1, named: false as const, b: l }))].sort((a, b) => a.y - b.y || a.x - b.x);
+  const order = [...named.map((r) => ({ y: r.part.y, x: r.part.x, s: r.part.s, named: true as const, b: r.part })), ...loose.map((l) => ({ y: l.y, x: l.x, s: -1, named: false as const, b: l }))].sort((a, b) => a.y - b.y || a.x - b.x);
   let carry = 0;
-  const out: Array<Box & { s: number; lines?: Box[] }> = [];
+  const out: Array<Box & { s: number; lines?: Box[]; quiet?: true }> = [...still];
   for (const o of order) {
     if (o.named) { carry = o.s; out.push(o.b as Box & { s: number; lines?: Box[] }); }
     else if (carried.includes(o.b as SlideLine)) out.push({ ...box(o.b, 0), s: -1 });
-    else out.push(box(o.b, carry));
+    else {
+      // A line a sentence plainly reads out is marked on that sentence; any other comes in quietly with its neighbours.
+      const line = o.b as SlideLine;
+      const words = meaningWords(line.t);
+      const scores = said.map((w) => shared(words, w));
+      const best = scores.indexOf(Math.max(...scores));
+      out.push(words.size >= 3 && scores[best] >= 3 ? box(line, best) : { ...box(line, carry), quiet: true });
+    }
+  }
+  // A sentence with nothing marked gets back the part whose printed words it uses (marked again as it is said).
+  for (let s = 0; s < n; s++) {
+    if (out.some((o) => o.s === s && !o.quiet)) continue;
+    let pick: (typeof named)[number] | null = null, top = 1;
+    for (const r of named) { const k = shared(r.words, said[s]); if (k > top) { top = k; pick = r; } }
+    // No words to go by ("the diagram shows…"): the part the model gave this sentence, if it was moved to an EARLIER
+    // sentence (looking back at it again) — never one taught later (that would mark it early, the bug being fixed).
+    pick ??= named.find((r) => r.given === s && r.part.s < s) ?? null;
+    if (pick) { out.push({ ...pick.part, s }); continue; }
+    // The opening sentence with nothing of its own: the slide's title (the topmost printed line).
+    // (A printed line above every named part — never a named part itself, which would be marked before its time.)
+    if (s === 0) {
+      const top = out.filter((o) => o.s >= 0 && o.quiet).sort((a, b) => a.y - b.y)[0];
+      if (top && named.every((r) => r.part.y > top.y)) out.push({ x: top.x, y: top.y, w: top.w, h: top.h, s: 0 });
+    }
   }
   return out;
 }

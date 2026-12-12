@@ -1748,7 +1748,7 @@ function CornerMap({ label, children }: { label: string; children: React.ReactNo
           onClick={show}
           aria-label={`Lesson map: board ${label}`}
           aria-expanded={false}
-          className="flex items-center gap-1.5 rounded-full border border-white/10 bg-black/50 px-2.5 py-1 text-[0.68rem] font-extrabold tabular-nums text-white/75 opacity-80 backdrop-blur transition-opacity hover:opacity-100"
+          className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-white/10 bg-black/50 px-2.5 py-1 text-[0.68rem] font-extrabold tabular-nums text-white/75 opacity-80 backdrop-blur transition-opacity hover:opacity-100"
           style={{ height: MAP_PILL.h, maxWidth: MAP_PILL.w }}
         >
           <LayoutGrid size={12} aria-hidden="true" /> {label}

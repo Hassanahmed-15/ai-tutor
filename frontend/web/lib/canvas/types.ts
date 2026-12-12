@@ -149,7 +149,7 @@ export type IllustrationStage = {
      * slide), is wiped in on the sentence `s` that teaches it; until then it shows faintly. Absent: the slide is shown
      * whole at once, as before. The whole slide is shown once its last sentence has been said.
      */
-    reveal?: Array<{ x: number; y: number; w: number; h: number; s: number; /** The exact printed lines of a named part (highlighted as it is taught). */ lines?: Array<{ x: number; y: number; w: number; h: number }> }>;
+    reveal?: Array<{ x: number; y: number; w: number; h: number; s: number; /** The exact printed lines of a named part (highlighted as it is taught). */ lines?: Array<{ x: number; y: number; w: number; h: number }>; /** A line no sentence names: comes in with its neighbours, never marked (lib/teach/slidesRules.ts revealOf). */ quiet?: boolean }>;
     /** A build-up slide (the next step of the slide before): the slide before, shown under it until the new step is
      *  wiped in — the step happens as Aria explains it, like the animation it was made from. */
     prevSrc?: string;

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanNarration, linesForModel, slideBeat } from "../teach/slidesRules";
+import { cleanNarration, isFurniture, linesForModel, revealOf, slideBeat } from "../teach/slidesRules";
 
 /* "Your slides, narrated" (owner 2026-12-09): the slide shown as made; Aria's words and the pen's boxes made safe. */
 
@@ -52,8 +52,9 @@ test("the slide comes alive: named parts on their sentence, the other lines with
   ];
   const n = { title: "T", sentences: ["Intro.", "First point.", "Second point."], regions: [{ s: 1, name: "one", box: { x: 0.09, y: 0.29, w: 0.62, h: 0.06 } }, { s: 2, name: "two", box: { x: 0.09, y: 0.49, w: 0.62, h: 0.06 } }] };
   const r = revealOf(n, L);
-  // the title (loose, above all) on sentence 0; "Point one, more" (loose) rides with region one; regions on theirs
-  assert.deepEqual(r.map((x) => x.s), [0, 1, 1, 2]);
+  // the title (loose, above all) comes in on sentence 0 — and, as that sentence names nothing else, is MARKED on it too
+  // (the last entry, 2026-12-12); "Point one, more" (loose) rides with region one; regions on theirs
+  assert.deepEqual(r.map((x) => x.s), [0, 1, 1, 2, 0]);
   const spread = revealOf({ ...n, regions: [] }, L);
   assert.deepEqual(spread.map((x) => x.s), [0, 0, 1, 2]);
   const photo = revealOf(n, []);
@@ -136,4 +137,36 @@ test("a drawn build-up: a small change is the next step; the rest shows at once,
   const st = beat.draw.ops[0].spec.stage;
   assert.deepEqual(st.slide.reveal.map((x) => x.s), [-1, -1, -1, -1, 0]);
   assert.equal(st.parts[0].name, "the new step", "the tutor points at the change");
+});
+
+
+test("in step with what is said: book furniture never marked, a part goes to the sentence that reads it, no sentence left unmarked (owner 2026-12-12)", () => {
+  const L = (t: string, y: number) => ({ t, x: 0.1, y, w: 0.8, h: 0.02 });
+  const lines = [
+    L("Cambridge University Press", 0.02), L("978-1-107-62606-5 – Cambridge Checkpoint Science", 0.04),
+    L("1.1 Photosynthesis", 0.12),
+    L("Boil some water in a beaker and add the leaf to break down the membranes.", 0.3),
+    L("Put the leaf into warm ethanol to remove the green chlorophyll.", 0.5),
+    L("Add iodine solution: starch turns blue-black.", 0.7),
+    L("www.cambridge.org", 0.97),
+  ];
+  assert.ok(isFurniture(lines[0]) && isFurniture(lines[1]) && isFurniture(lines[6]) && !isFurniture(lines[3]));
+  // The model's numbers one off (its opening link sentence), and its last sentence with no part.
+  const narration = { title: "Testing a leaf", sentences: [
+    "You might now ask how we test a leaf for starch.",
+    "First we boil the leaf in water to break down the membranes.",
+    "Then the leaf goes into warm ethanol, which removes the green chlorophyll.",
+    "Finally iodine solution shows starch by turning blue-black.",
+  ], regions: [
+    { s: 0, name: "boil", box: { x: 0.09, y: 0.29, w: 0.82, h: 0.04 } },
+    { s: 1, name: "ethanol", box: { x: 0.09, y: 0.49, w: 0.82, h: 0.04 } },
+    { s: 2, name: "iodine", box: { x: 0.09, y: 0.69, w: 0.82, h: 0.04 } },
+  ] };
+  const parts = revealOf(narration, lines);
+  const at = (y: number) => parts.filter((p) => Math.abs(p.y - y) < 0.02 && !p.quiet).map((p) => p.s);
+  assert.deepEqual(at(0.3), [1], "boiling is marked when boiling is said");
+  assert.deepEqual(at(0.5), [2], "ethanol when ethanol is said");
+  assert.deepEqual(at(0.7), [3], "iodine when iodine is said — the last sentence is no longer empty");
+  for (const y of [0.02, 0.04, 0.97]) assert.ok(parts.filter((p) => Math.abs(p.y - y) < 0.01).every((p) => p.s === -1), "furniture there from the start, never marked");
+  for (let s = 0; s < 4; s++) if (s > 0) assert.ok(parts.some((p) => p.s === s && !p.quiet), `sentence ${s} marks something`);
 });
