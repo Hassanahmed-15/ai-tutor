@@ -252,17 +252,20 @@ export function cleanChatPlan(raw: unknown, slides: number): SlideChatPlan | nul
   const list = (v: unknown) => [...new Set((Array.isArray(v) ? v : [v]).map((x) => pos(x)).filter((x): x is number => x !== null))];
   const ops: SlideOp[] = [];
   let added = 0;
+  const empty: string[] = [];
   for (const o of Array.isArray(r.ops) ? r.ops : []) {
-    if (!o || typeof o !== "object" || ops.length >= 6) continue;
+    if (!o || typeof o !== "object" || ops.length >= 10) continue;
     const x = o as Record<string, unknown>;
     if (x.op === "explain") {
       const s = list(x.slides ?? x.slide), instruction = str(x.instruction, 600);
       if (s.length && instruction) ops.push({ op: "explain", slides: s, instruction });
-    } else if (x.op === "add" && added < 3) {
+    } else if (x.op === "add" && added < 5) {
       const title = str(x.title, 100);
       const points = (Array.isArray(x.points) ? x.points : []).map((p) => str(p, 160)).filter(Boolean).slice(0, 6);
       const after = Math.round(Number(x.after));
       if (!title || !Number.isInteger(after) || after < 0 || after > slides) continue;
+      // A title-only slide is never made (owner 2026-12-12: a "recap" slide with just a heading): ask instead.
+      if (points.length < 1) { empty.push(title); continue; }
       const picture = str(x.picture, 200), explain = str(x.explain, 600);
       ops.push({ op: "add", after, title, points, ...(picture ? { picture } : {}), ...(explain ? { explain } : {}) });
       added += 1;
@@ -277,8 +280,9 @@ export function cleanChatPlan(raw: unknown, slides: number): SlideChatPlan | nul
       if (s !== null && to !== null && s !== to) ops.push({ op: "move", slide: s, to });
     }
   }
-  if (!reply && !ops.length) return null;
-  return { reply: reply || "Done.", ops };
+  if (!reply && !ops.length && !empty.length) return null;
+  const ask = empty.length ? ` I haven't added ${empty.map((t) => `“${t}”`).join(", ")} yet — what should go on ${empty.length === 1 ? "it" : "them"}?` : "";
+  return { reply: `${reply || (ops.length ? "Done." : "")}${ask}`.trim(), ops };
 }
 
 /** The deck as the chat model reads it: each slide's place, title, printed words and what Aria says on it now. */

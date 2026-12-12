@@ -170,3 +170,19 @@ test("in step with what is said: book furniture never marked, a part goes to the
   for (const y of [0.02, 0.04, 0.97]) assert.ok(parts.filter((p) => Math.abs(p.y - y) < 0.01).every((p) => p.s === -1), "furniture there from the start, never marked");
   for (let s = 0; s < 4; s++) if (s > 0) assert.ok(parts.some((p) => p.s === s && !p.quiet), `sentence ${s} marks something`);
 });
+
+
+test("studio chat: a title-only new slide is never made — Aria asks what goes on it; up to 5 new slides at once (owner 2026-12-12)", async () => {
+  const r = await import("../teach/slidesRules");
+  const plan = r.cleanChatPlan({ reply: "Adding the recap topics.", ops: [
+    { op: "add", after: 2, title: "Graphs", points: ["Vertices and edges", "Directed or undirected"] },
+    { op: "add", after: 2, title: "BFS", points: ["Visits level by level", "Uses a queue"] },
+    { op: "add", after: 2, title: "Recap" },
+  ] }, 6)!;
+  assert.equal(plan.ops.length, 2);
+  assert.match(plan.reply, /haven't added “Recap” yet — what should go on it\?/);
+  const many = r.cleanChatPlan({ reply: "ok", ops: Array.from({ length: 8 }, (_, i) => ({ op: "add", after: 1, title: `T${i}`, points: ["a", "b"] })) }, 6)!;
+  assert.equal(many.ops.length, 5);
+  const ask = r.cleanChatPlan({ reply: "Should I add one slide for each of the 4 recap topics?", ops: [] }, 6)!;
+  assert.deepEqual(ask.ops, []);
+});

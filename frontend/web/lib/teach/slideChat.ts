@@ -30,11 +30,13 @@ const PLAN_SYSTEM = (fidelity: SlidesDoc["fidelity"]) => `You run the lesson stu
 Reply with JSON only: {"reply": "one or two short sentences to the teacher saying what you are doing (or answering their question)", "ops": [...]}.
 Operations (slide numbers are the positions shown to the teacher, 1-based):
 - {"op": "explain", "slides": [3], "instruction": "what to change in Aria's explanation, in your words, complete: e.g. leave out the chart; explain bullet 2 with an everyday example; make it simpler; keep it to the first two points"} — Aria's words for those slides are written again. Use this for any change to what is SAID.
-- {"op": "add", "after": 2, "title": "the new slide's title", "points": ["each printed point, short"], "picture": "optional: what a picture on it should show", "explain": "what Aria should teach on it, with anything the teacher said to include"} — a NEW slide in the deck's own template, placed after slide 2 (0 = first). The printed words come only from the teacher's request (and the deck); keep each point short (under 12 words) and at most 5 points.
+- {"op": "add", "after": 2, "title": "the new slide's title", "points": ["each printed point, short"], "picture": "optional: what a picture on it should show", "explain": "what Aria should teach on it, with anything the teacher said to include"} — a NEW slide in the deck's own template, placed after slide 2 (0 = first). Every new slide has points (2–5 usually, each under 12 words; one only when the teacher gave just one) — never a title alone. The points come from the teacher's words and from what the deck itself says about that topic (find it on the other slides and condense it in the deck's own terms).${fidelity === "strict" ? "" : " Where the deck says little about it, you may add a short accurate point Aria would teach."}
+  · Several slides asked for ("two or three slides", "one slide for each topic in the recap") = one "add" per slide, each with "after" the same anchor in the order they should appear (they are placed one after another). "Each topic in X": read slide X's own list and make one slide per item. "Two or three": choose what the content needs.
 - {"op": "change", "slide": 3, "change": "exactly what to change on the slide picture itself: e.g. fix the spelling of 'recieve' in the title; add the point 'Free hosting for a year' to the list"} — use only when the teacher wants the SLIDE itself to look different.
 - {"op": "remove", "slides": [4]} — take slides out of the lesson (they can be put back). {"op": "restore", "slides": [4]}.
 - {"op": "move", "slide": 5, "to": 2}.
-Rules: do exactly what the teacher asked — nothing more; if they say "this slide" it is the slide they have open (given below). Several changes in one message become several operations. ${fidelity === "strict" ? "The lesson is STRICTLY from the teacher's slides: new content may come only from the teacher's own words in this chat or from the deck — never invent facts." : "Aria may add a short example or a plainer explanation where the teacher asks."} A question that changes nothing gets a reply and no operations. Never more than 3 new slides at once.`;
+Rules: do exactly what the teacher asked — nothing more; if they say "this slide" it is the slide they have open (given below). Several changes in one message become several operations. ${fidelity === "strict" ? "The lesson is STRICTLY from the teacher's slides: new content may come only from the teacher's own words in this chat or from the deck — never invent facts." : "Aria may add a short example or a plainer explanation where the teacher asks."} A question that changes nothing gets a reply and no operations. Never more than 5 new slides at once.
+ASK WHEN UNSURE (owner 2026-12-12: "if it feels vague, ask what exactly I want"): when you cannot tell which slide, how many slides, or what should go on them — and the deck does not answer it — reply with ONE short, specific question (offer the likely options, e.g. "Should I add one slide for each of the 4 recap topics — Graphs, BFS, DFS and Trees — with what the deck says about each?") and no operations. Never add an empty or title-only slide to fill the gap. When the deck only names a topic and the teacher gave no points, your question offers both ways: they tell you the points, or you write short accurate points yourself. If the teacher answers that you should write them (or asks you to from the start), write 2–4 short, accurate, standard points for each slide — the teacher's say-so is the permission.`;
 
 /** The teacher's words turned into a reply and operations (one luna call). */
 export async function planSlideChat(doc: SlidesDoc, hidden: number[], instruction: string, open: number, history: Array<{ instruction: string; reply?: string }>): Promise<{ plan: SlideChatPlan; costUsd: number }> {
@@ -160,6 +162,8 @@ export async function runSlideChat(teacherId: string, lessonId: string, instruct
   const indexOf = (n: number | undefined) => doc.pages.findIndex((p) => p.n === n);
   const nextN = () => Math.max(0, ...doc.pages.map((p) => p.n)) + 1;
   const done: string[] = [];
+  const lastAdded = new Map<number, number>();
+  let prevAdd: { after: number; n: number } | null = null;
   let focus: number | null = null;
   // The deck's map is read again once slides were added or moved (its slide numbers changed).
   let mapStale = false;
@@ -199,7 +203,12 @@ export async function runSlideChat(teacherId: string, lessonId: string, instruct
         }
         done.push(`explained slide${op.slides.length === 1 ? "" : "s"} ${op.slides.join(", ")} again`);
       } else if (op.op === "add") {
-        const afterIdx = op.after === 0 ? -1 : indexOf(idOf(op.after));
+        // Several new slides after the same one go one after another (each after the last one added), not each straight
+        // after the anchor (that put them in reverse order).
+        // The model also counts its own new slides ("after 2", "after 3", "after 4" for three in a row — the Recap
+        // deck, 2026-12-12, put them at 3, 5 and 7 among the teacher's slides): an add one past the last add follows it.
+        const chained = lastAdded.get(op.after) ?? (prevAdd && op.after === prevAdd.after + 1 ? prevAdd.n : undefined);
+        const afterIdx = chained !== undefined ? indexOf(chained) : op.after === 0 ? -1 : indexOf(idOf(op.after));
         const at = afterIdx + 1;
         const template = templateSlide(doc.pages, at);
         const drawn = await drawSlide(teacherId, doc, { kind: "add", template, title: op.title, points: op.points, ...(op.picture ? { picture: op.picture } : {}) });
@@ -208,6 +217,8 @@ export async function runSlideChat(teacherId: string, lessonId: string, instruct
         const image = slideImageName(doc.id, n);
         await saveCanvasImage(teacherId, image, drawn.jpeg);
         doc.pages.splice(at, 0, { n, aspect: drawn.aspect, image, text: [op.title, ...op.points].join("\n"), lines: [], made: "added" });
+        lastAdded.set(op.after, n);
+        prevAdd = { after: op.after, n };
         doc.beats.splice(at, 0, null);
         doc.narrations.splice(at, 0, null);
         hidden = hiddenAfterInsert(hidden, at);
