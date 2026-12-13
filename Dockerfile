@@ -146,6 +146,9 @@ ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
+# A stopping replica finishes the PDFs it is reading and the slides it is explaining before it exits (frontend/web/
+# instrumentation.ts), instead of Next.js exiting at once on SIGTERM (a scale-in mid-upload gave a 504, 2026-12-13).
+ENV NEXT_MANUAL_SIG_HANDLE=true
 
 # Run as a non-root user. A container that runs as root gives an attacker who
 # finds an RCE the run of the filesystem; this costs nothing to avoid.

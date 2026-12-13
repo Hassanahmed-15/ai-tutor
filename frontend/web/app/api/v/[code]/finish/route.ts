@@ -3,6 +3,7 @@ import { caller } from "@/lib/teach/server";
 import { getAttempt, markAttempt, saveAttempt, vivaByCode } from "@/lib/teach/viva";
 import type { VivaEnd, VivaEvent, VivaTurn } from "@/lib/teach/vivaRules";
 import { withSpendScope } from "@/lib/spend/scope";
+import { trackWork } from "@/lib/server/inflight";
 
 /**
  * POST /api/v/[code]/finish {turns, events, ended} — the viva is over (finished, time up, ended after warnings, left):
@@ -37,13 +38,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
   if (process.env.NODE_ENV !== "production") console.log(`[viva] finish ${v.id}: ${turns.length} turns, ${events.length} warnings, ended ${ended} (sent ${String(body?.ended)})`);
   const closed = { ...a, turns, events, ended, endedAt: new Date().toISOString(), status: "marking" as const };
   await saveAttempt(closed);
-  void withSpendScope({ tag: `viva-${v.id}`, kind: "questions", userId: v.teacherId }, async () => {
+  void trackWork("mark viva", withSpendScope({ tag: `viva-${v.id}`, kind: "questions", userId: v.teacherId }, async () => {
     try {
       const marking = await markAttempt(v, closed);
       await saveAttempt({ ...closed, status: "marked", marking });
     } catch (e) {
       await saveAttempt({ ...closed, status: "failed", error: e instanceof Error ? e.message : String(e) });
     }
-  });
+  }));
   return NextResponse.json({ ok: true });
 }

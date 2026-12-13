@@ -3,6 +3,7 @@ import { caller } from "@/lib/teach/server";
 import { getLesson } from "@/lib/teach/store";
 import { rebuildBoards, remakeMissing, slidesDoc } from "@/lib/teach/slides";
 import { withSpendScope } from "@/lib/spend/scope";
+import { trackWork } from "@/lib/server/inflight";
 import { isSessionId } from "@/lib/teach/types";
 
 /**
@@ -48,9 +49,9 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   }
   const missing = doc.beats.filter((b) => !b).length;
   if (!missing) return NextResponse.json({ ok: true, missing: 0 });
-  void withSpendScope({ tag: `teach-${id}`, kind: "generation", userId: me.id }, async () => {
+  void trackWork("explain slides again", withSpendScope({ tag: `teach-${id}`, kind: "generation", userId: me.id }, async () => {
     const done = await remakeMissing(me.id, doc).catch((e) => { console.warn(`[teach-slides] ${id} retry failed:`, e); return null; });
     if (done) console.log(`[teach-slides] ${id}: retried ${missing}, now ${done.beats.filter(Boolean).length}/${done.pages.length}`);
-  });
+  }));
   return NextResponse.json({ ok: true, missing }, { status: 202 });
 }
