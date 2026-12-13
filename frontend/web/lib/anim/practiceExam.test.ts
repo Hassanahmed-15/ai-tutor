@@ -179,6 +179,24 @@ test("model JSON keeps its maths: lost LaTeX backslashes and raw control bytes a
   assert.throws(() => parseMathsJson("not json"));
 });
 
+test("a command garbled by the model is put back: \\amma → \\gamma, \\lpha → \\alpha; terminal codes are seen and asked again", async () => {
+  const { parseMathsJson, repairLatexCommands, hasGarbledMaths } = await import("../practice/jsonRepair");
+  // The TD(0) exercise seen live (2026-12-13): stored as "$\amma=0.6$", red on the sheet.
+  assert.equal(repairLatexCommands(String.raw`the discount factor is $\amma=0.6$, target $R_{t+1}+\amma V(S_{t+1})$, step $\lpha$`), String.raw`the discount factor is $\gamma=0.6$, target $R_{t+1}+\gamma V(S_{t+1})$, step $\alpha$`);
+  assert.equal(repairLatexCommands(String.raw`$\elta_t$ and $\heta$ and $\ambda$`), String.raw`$\delta_t$ and $\theta$ and $\lambda$`);
+  // Real commands, and longer ones that start with one, are left exactly as they are.
+  for (const ok of [String.raw`$\eta + \beta$`, String.raw`$V(S_t) \leftarrow V(S_t) + \alpha\delta_t$`, String.raw`$\mathrm{kg}$`, String.raw`\hline`, String.raw`$\gamma\lambda$`, String.raw`$\operatorname{argmax}_a$`])
+    assert.equal(repairLatexCommands(ok), ok);
+  // A control byte standing for "\g" or "\a" in the model's JSON comes out as the command.
+  assert.equal(parseMathsJson<{ s: string }>(JSON.stringify({ s: "$\x07amma=0.9$ and $\x07lpha$" })).s, String.raw`$\gamma=0.9$ and $\alpha$`);
+  // A terminal colour code where "\delta_t" stood (probe 2026-12-13): flagged so the call is made again, and never shown.
+  const garbled = String.raw`{"stem":"which expression is the TD error $\u001b[0m$?"}`;
+  assert.equal(hasGarbledMaths(garbled), true);
+  assert.equal(parseMathsJson<{ stem: string }>(garbled).stem.includes("[0m"), false);
+  // Ordinary replies are not flagged: newlines, tabs and doubled backslashes are fine.
+  assert.equal(hasGarbledMaths(String.raw`{"s":"line one\nline two\tand $\\gamma$"}`), false);
+});
+
 test("a practice sheet is written from what the lecture taught: boards → source → a ready balanced plan of 6", async () => {
   const { lectureSource, courseSource, sheetPlan, boardTitles, boardsDigest } = await import("../practice/source");
   const beats = [
