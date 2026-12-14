@@ -89,8 +89,8 @@ export function exactRegion(b: Box, lines: SlideLine[]): { box: Box; lines: Box[
 
 /**
  * A PAGE'S FURNITURE (owner 2026-12-12: the publisher's lines lit up while Aria was on the title): a book's running
- * header and footer — publisher, ISBN, ©, web addresses, "More information", a lone page number. Shown from the start,
- * never revealed or marked.
+ * header and footer — publisher, ISBN, ©, web addresses, "More information", a lone page number. Never revealed or
+ * marked: faint with the rest of the slide until the whole slide shows.
  */
 export function isFurniture(l: SlideLine): boolean {
   if (l.f) return true;
@@ -145,8 +145,8 @@ const shared = (a: Set<string>, b: Set<string>) => { let n = 0; for (const w of 
  * highlighted"). The model's sentence numbers were often one off (its opening link sentence) and the lines it did not
  * name all piled onto one sentence. So a named part goes to the sentence that uses its printed words when that is clearly
  * a different one; a sentence left with nothing gets back the part whose words it uses (marked again); lines no
- * sentence names come in quietly (no pen line, the view does not move to them); a page's furniture is there from the
- * start.
+ * sentence names come in quietly (no pen line, the view does not move to them); a page's furniture is never revealed
+ * (faint with the rest of the slide until it is finished).
  */
 export function revealOf(narration: SlideNarration, lines: SlideLine[], /** Lines already on the slide before (a build-up): shown from the start, not revealed again. */ carried: SlideLine[] = []): Array<Box & { s: number; lines?: Box[]; quiet?: true }> {
   const n = Math.max(1, narration.sentences.length);
@@ -172,7 +172,11 @@ export function revealOf(narration: SlideNarration, lines: SlideLine[], /** Line
     return { given: r.s, part: { ...box(whole, sentenceFor(words, r.s)), ...(ex.lines.length ? { lines: ex.lines.map((l) => { const k = box(l, 0); return { x: k.x, y: k.y, w: k.w, h: k.h }; }) } : {}) } as Box & { s: number; lines?: Box[]; quiet?: true }, words };
   }).filter((r) => r.part.w > 0 && r.part.h > 0);
   const loose = body.filter((l) => !narration.regions.some((r) => inside(r.box, l)));
-  const still = furniture.map((l) => ({ ...box(l, 0), s: -1 }));
+  // The page's furniture is not revealed at all (owner 2026-12-14: shown crisp from the start, the footer and "n / N" sat
+  // in bright boxes on the dimmed slide and looked lit up): it stays faint with the rest of the slide until the whole
+  // slide shows after the last sentence.
+  const still: Array<Box & { s: number }> = [];
+  void furniture;
   if (!lines.length && !named.length) {
     return Array.from({ length: n }, (_, i) => box({ x: 0, y: i / n, w: 1, h: 1 / n }, i));
   }

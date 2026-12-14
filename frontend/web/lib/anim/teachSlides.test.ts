@@ -167,7 +167,7 @@ test("in step with what is said: book furniture never marked, a part goes to the
   assert.deepEqual(at(0.3), [1], "boiling is marked when boiling is said");
   assert.deepEqual(at(0.5), [2], "ethanol when ethanol is said");
   assert.deepEqual(at(0.7), [3], "iodine when iodine is said — the last sentence is no longer empty");
-  for (const y of [0.02, 0.04, 0.97]) assert.ok(parts.filter((p) => Math.abs(p.y - y) < 0.01).every((p) => p.s === -1), "furniture there from the start, never marked");
+  for (const y of [0.02, 0.04, 0.97]) assert.equal(parts.filter((p) => Math.abs(p.y - y) < 0.01).length, 0, "furniture never revealed or marked (faint until the slide is finished)");
   for (let s = 0; s < 4; s++) if (s > 0) assert.ok(parts.some((p) => p.s === s && !p.quiet), `sentence ${s} marks something`);
 });
 
@@ -216,7 +216,7 @@ test("a deck's running footer (owner 2026-12-14, 'Data Structures and Algorithms
     { s: 1, name: "course footer and slide number", box: footerBox },
   ] };
   const parts = revealOf(narration, L);
-  assert.ok(parts.filter((p) => p.y > 0.95).every((p) => p.s === -1), "footer shown from the start, never marked");
+  assert.equal(parts.filter((p) => p.y > 0.95).length, 0, "the footer is never revealed (no bright box on the dimmed slide) and never marked");
   const beat = slideBeat({ lessonId: "x", n: 2, total: 4, imageUrl: "/i", narration, pageText: "", aspect: 16 / 9, lines: L }) as unknown as { draw: { ops: Array<{ spec: { stage: { parts: Array<{ name: string }> }; cues: unknown[] } }> } };
   assert.deepEqual(beat.draw.ops[0].spec.stage.parts.map((p) => p.name), ["collision"], "the tutor never points at the footer");
   // The model is told, and a part it gives by the footer's line numbers is thrown away.
