@@ -3,6 +3,7 @@
 import type React from "react";
 import type { Difficulty } from "./types";
 import { MathText } from "@/components/MathText";
+import { repairLatexCommands } from "@/lib/practice/jsonRepair";
 
 /** The app font turns "(c)" into "©" with a ligature: off on the paper, where part labels and working must read exactly. */
 export const EXACT: React.CSSProperties = { fontVariantLigatures: "none", fontFeatureSettings: '"liga" 0, "clig" 0, "calt" 0, "dlig" 0' };
@@ -52,6 +53,9 @@ export function Waiting({ line }: { line: string }) {
 export function ExamMath({ text }: { text: string }) {
   // A model sometimes breaks the line or leaves a space right after "$" ("$\n\\mathrm{CH_2O}$", 2026-11-28): the pair may
   // span a line break, and what is inside is trimmed, so it still renders as maths.
-  const tex = String(text ?? "").replace(/(?<!\$)\$(?!\$)([^$]{1,400}?)(?<!\$)\$(?!\$)/g, (_, m: string) => `\\(${m.replace(/\s+/g, " ").trim()}\\)`);
+  // A question saved with a garbled command ("\amma" for \gamma, a stray "[0m" from a terminal code) reads right too
+  // (lib/practice/jsonRepair.ts): questions written before the repair are shown fixed, not in red.
+  const fixed = repairLatexCommands(String(text ?? "").replace(/\x1b?\[[0-9;]*m(?=\s*\$|\s*\\\))/g, ""));
+  const tex = fixed.replace(/(?<!\$)\$(?!\$)([^$]{1,400}?)(?<!\$)\$(?!\$)/g, (_, m: string) => `\\(${m.replace(/\s+/g, " ").trim()}\\)`);
   return <MathText text={tex} />;
 }

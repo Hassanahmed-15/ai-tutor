@@ -8,6 +8,7 @@ import { progressiveSession } from "@/lib/progressiveLectureStore";
 import { getAttachment } from "@/lib/planner/server";
 import { loadExam, saveExam } from "@/lib/practice/store";
 import { withSpendScope } from "@/lib/spend/scope";
+import { trackWork } from "@/lib/server/inflight";
 import { slidesAsPlan, slidesDoc } from "@/lib/teach/slides";
 import type { ProgressiveLectureSessionDoc } from "@/lib/progressiveLectureTypes";
 
@@ -74,7 +75,7 @@ export async function POST(req: Request, ctx: Ctx) {
   }
   const now = new Date().toISOString();
   const lesson = await saveLesson({ ...o.lesson, exercise: { status: "writing", settings, changes: o.lesson.exercise?.changes ?? [], updatedAt: now, ...(o.lesson.exercise?.examId ? { examId: o.lesson.exercise.examId } : {}) }, ...(o.lesson.shareId ? { changedSincePublish: true } : {}) });
-  void withSpendScope({ tag: req.headers.get("x-aria-spend")?.slice(0, 80) ?? id, kind: "questions", userId: me.id }, async () => {
+  void trackWork("write exercise", withSpendScope({ tag: req.headers.get("x-aria-spend")?.slice(0, 80) ?? id, kind: "questions", userId: me.id }, async () => {
     try {
       const exam = settings.source === "exact"
         ? await readExactExercise(me.id, session, settings, uploaded)
@@ -86,7 +87,7 @@ export async function POST(req: Request, ctx: Ctx) {
       console.warn(`[teach-exercise] ${id.slice(0, 8)} failed:`, e);
       await setExercise(me.id, id, (x) => ({ ...(x ?? { changes: [], settings }), status: x?.examId ? "ready" : "failed", error: e instanceof Error ? e.message.slice(0, 200) : "The questions could not be written.", updatedAt: new Date().toISOString() }));
     }
-  });
+  }));
   return NextResponse.json({ exercise: lesson.exercise }, { status: 202 });
 }
 
@@ -125,7 +126,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
   if (!session) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const at = new Date().toISOString();
   const saved = await setExercise(me.id, id, (e) => (e ? { ...e, status: "changing", changes: [...e.changes, { at, instruction, ok: false }].slice(-30), updatedAt: at } : e));
-  void withSpendScope({ tag: req.headers.get("x-aria-spend")?.slice(0, 80) ?? id, kind: "questions", userId: me.id }, async () => {
+  void trackWork("write exercise 2", withSpendScope({ tag: req.headers.get("x-aria-spend")?.slice(0, 80) ?? id, kind: "questions", userId: me.id }, async () => {
     let ok = false;
     let error: string | undefined;
     try {
@@ -137,6 +138,6 @@ export async function PATCH(req: Request, ctx: Ctx) {
     }
     const count = (await loadExam(exam.id).catch(() => null))?.questions.length;
     await setExercise(me.id, id, (e) => (e ? { ...e, status: "ready", ...(count ? { settings: { ...e.settings, count } } : {}), changes: e.changes.map((c) => (c.at === at ? { ...c, ok, ...(error ? { error } : {}) } : c)), updatedAt: new Date().toISOString() } : e));
-  });
+  }));
   return NextResponse.json({ exercise: saved?.exercise }, { status: 202 });
 }

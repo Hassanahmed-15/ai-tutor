@@ -8,6 +8,7 @@ import { mixFor } from "@/lib/practice/rules";
 import type { ExamPlan, StoredExam, StoredQuestion } from "@/lib/practice/types";
 import type { ProgressiveLectureSessionDoc } from "@/lib/progressiveLectureTypes";
 import { cleanQuestions, copiedFromSheet, type ExerciseSettings } from "./exerciseRules";
+import { hasGarbledMaths, parseMathsJson } from "@/lib/practice/jsonRepair";
 
 /**
  * A lesson's exercise sheet (lib/teach/exerciseRules.ts), written three ways:
@@ -78,16 +79,29 @@ Use $...$ for maths. "worked" = answered on paper with photos: ONLY when the ans
 
 async function json(system: string, user: string, maxTokens = 9000): Promise<{ value: unknown; costUsd: number }> {
   const model = plannerModel();
-  const res = await plannerClient().chat.completions.create({
+  const ask = () => plannerClient().chat.completions.create({
     model,
     messages: [{ role: "system", content: system }, { role: "user", content: user }],
     response_format: { type: "json_object" },
     max_completion_tokens: maxTokens,
     reasoning_effort: "medium",
   } as unknown as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming);
+  const res = await ask();
+  let costUsd = costFor(model, res.usage);
+  let text = res.choices[0]?.message?.content ?? "";
+  // Maths read like the practice exam's (lib/practice/jsonRepair.ts): a lost LaTeX backslash put back, and a reply
+  // that garbled a command ("\amma" for \gamma) asked for again once.
+  if (hasGarbledMaths(text)) {
+    const again = await ask().catch(() => null);
+    if (again) {
+      costUsd += costFor(model, again.usage);
+      const second = again.choices[0]?.message?.content ?? "";
+      if (second && !hasGarbledMaths(second)) text = second;
+    }
+  }
   let value: unknown = null;
-  try { value = JSON.parse(res.choices[0]?.message?.content ?? ""); } catch { value = null; }
-  return { value, costUsd: costFor(model, res.usage) };
+  try { value = parseMathsJson(text); } catch { value = null; }
+  return { value, costUsd };
 }
 
 function examOf(teacherId: string, session: ProgressiveLectureSessionDoc, settings: ExerciseSettings, questions: StoredQuestion[], costUsd: number): StoredExam {

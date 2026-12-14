@@ -11,6 +11,8 @@ import { POST as parsePptx } from "@/app/api/parse-pptx/route";
 import { attachmentFromParse, fullParseOf } from "@/lib/planner/attachments";
 import { putAttachment, readExampleFor } from "@/lib/planner/server";
 import { EXAMPLE_MARK } from "@/lib/planner/agent";
+import { getJson, putJson } from "@/lib/capture/store";
+import { trackWork } from "@/lib/server/inflight";
 import type { Attachment, AttachmentParse } from "@/lib/planner/types";
 
 /**
@@ -132,16 +134,64 @@ export async function POST(req: Request) {
   if (!caller) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
 
   const type = req.headers.get("content-type") ?? "";
-  let parsed: Parsed;
-  let id: string;
-  let purpose: Attachment["purpose"];
+  let input: { form: FormData } | { body: Record<string, unknown> };
   if (type.includes("multipart/form-data")) {
-    let form: FormData;
     try {
-      form = await req.formData();
+      input = { form: await req.formData() };
     } catch {
       return NextResponse.json({ error: "Expected multipart/form-data with a 'file' field." }, { status: 400 });
     }
+  } else {
+    input = { body: (await req.json().catch(() => ({}))) as Record<string, unknown> };
+  }
+  const background = "form" in input ? input.form.get("async") === "1" : input.body.async === true;
+  // READ IN THE BACKGROUND (owner 2026-12-13, a viva PDF: "Aria could not read that file (504)"): Azure's gateway ends a
+  // request at 240 s whatever maxDuration says, and a teacher's 60-page deck with its diagram slides described can take
+  // longer. The answer is a job id at once; the page asks GET ?job= until the attachment is ready.
+  if (background) {
+    const job = randomUUID();
+    await putJson(jobName(caller.userId, job), { status: "reading", startedAt: Date.now() } satisfies AttachJob);
+    void trackWork(`read upload ${job.slice(0, 8)}`, (async () => {
+      const done = await readUpload(caller.userId, input, limits).catch((err: unknown): Outcome => {
+        console.warn("[planner] background attach failed:", err instanceof Error ? err.message.slice(0, 300) : String(err).slice(0, 300));
+        return { status: 500, body: { error: "I couldn't read that file. Please try again." } };
+      });
+      const record: AttachJob = done.status < 300 ? { status: "done", startedAt: Date.now(), attachment: done.body } : { status: "failed", startedAt: Date.now(), error: String(done.body.error ?? "I couldn't read that file."), code: done.status };
+      await putJson(jobName(caller.userId, job), record).catch((e) => console.warn("[planner] attach job save failed:", e));
+    })());
+    return NextResponse.json({ job }, { status: 202 });
+  }
+  const done = await readUpload(caller.userId, input, limits);
+  return NextResponse.json(done.body, { status: done.status });
+}
+
+/** GET /api/planner/attach?job=<id> — a background read: {status: "reading"} until "done" (with the attachment) or "failed". */
+export async function GET(req: Request) {
+  if (process.env.CHAT_PLANNER !== "on") return NextResponse.json({ error: "Not found" }, { status: 404 });
+  const caller = await lessonCaller();
+  if (!caller) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
+  const job = new URL(req.url).searchParams.get("job") ?? "";
+  if (!/^[0-9a-f-]{36}$/.test(job)) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  const record = await getJson<AttachJob>(jobName(caller.userId, job)).catch(() => null);
+  if (!record) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  // A read whose server was stopped before it could finish (or saved nothing for this long) will not finish now.
+  if (record.status === "reading" && Date.now() - record.startedAt > JOB_STALE_MS) return NextResponse.json({ status: "failed", error: "Reading that file took too long. Please try again, or send fewer pages at a time." });
+  return NextResponse.json(record);
+}
+
+type AttachJob = { status: "reading"; startedAt: number } | { status: "done"; startedAt: number; attachment: Record<string, unknown> } | { status: "failed"; startedAt: number; error: string; code?: number };
+type Outcome = { status: number; body: Record<string, unknown> };
+/** The longest a background read is waited for: a 60-page teacher deck with every diagram described is well inside it. */
+const JOB_STALE_MS = 12 * 60_000;
+const jobName = (userId: string, job: string) => `planner/attach-jobs/${userId}/${job}.json`;
+
+/** The file read and kept: the attachment the planner chat carries, or what went wrong. */
+async function readUpload(userId: string, input: { form: FormData } | { body: Record<string, unknown> }, limits: Limits): Promise<Outcome> {
+  let parsed: Parsed;
+  let id: string;
+  let purpose: Attachment["purpose"];
+  if ("form" in input) {
+    const form = input.form;
     id = cleanId(form.get("id"));
     purpose = purposeOf(form.get("purpose"));
     try {
@@ -149,15 +199,16 @@ export async function POST(req: Request) {
     } catch (err) {
       // A parser's own words ("Invalid PDF structure") mean nothing to a student (QA 2026-11-29); the log keeps them.
       console.warn("[planner] attach failed:", err instanceof Error ? err.message.slice(0, 300) : String(err).slice(0, 300));
-      return NextResponse.json({ error: "I couldn't open that file. It may be damaged or password-protected: try saving it again as a PDF, or send photos of the pages instead." }, { status: 500 });
+      return { status: 500, body: { error: "I couldn't open that file. It may be damaged or password-protected: try saving it again as a PDF, or send photos of the pages instead." } };
     }
   } else {
-    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const body = input.body;
     id = cleanId(body.id);
     purpose = purposeOf(body.purpose);
     parsed = parseCapture(body, limits);
   }
-  if (!parsed.ok) return parsed.response;
+  if (!parsed.ok) return { status: parsed.response.status, body: (await parsed.response.json().catch(() => ({ error: "I couldn't read that file." }))) as Record<string, unknown> };
+  const caller = { userId };
 
   let attachment = attachmentFromParse(parsed.parse, { id, kind: parsed.kind, name: parsed.name, purpose });
   // Stored before the answer, so the Start that reads it may land on any replica (lib/planner/server.ts).
@@ -174,5 +225,5 @@ export async function POST(req: Request) {
       // The parse's own text stands in: the agent reads it on the next turn.
     }
   }
-  return NextResponse.json({ ...attachment, costUsd: Math.round(costUsd * 1e6) / 1e6 });
+  return { status: 200, body: { ...attachment, costUsd: Math.round(costUsd * 1e6) / 1e6 } };
 }

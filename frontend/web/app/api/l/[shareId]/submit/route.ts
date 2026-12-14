@@ -8,6 +8,7 @@ import { gradeExam } from "@/lib/practice/grade";
 import { answersOf } from "@/lib/practice/rules";
 import { loadExam } from "@/lib/practice/store";
 import { withSpendScope } from "@/lib/spend/scope";
+import { trackWork } from "@/lib/server/inflight";
 
 /**
  * POST /api/l/[shareId]/submit {answers, documentId?, images?} — a student hands in a shared lesson's exercise (once).
@@ -50,7 +51,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ shareId
   await saveSubmission(sub);
   // Aria marks it (also when the teacher reviews, so they start from her marks); a teacher-marked one waits for them.
   if (marking !== "teacher") {
-    void withSpendScope({ tag: `teach-${shareId}`, kind: "questions", userId: share.teacherId }, async () => {
+    void trackWork("mark submission", withSpendScope({ tag: `teach-${shareId}`, kind: "questions", userId: share.teacherId }, async () => {
       try {
         // splitParts: a one-box question marked in pieces is added up (lib/practice/grade.ts; teacher exercises only).
         const ai = await gradeExam(exam, answers, pages, { splitParts: true });
@@ -61,7 +62,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ shareId
         // The teacher can still mark it by hand.
         await saveSubmission({ ...sub, status: "to-mark" }).catch(() => undefined);
       }
-    });
+    }));
   }
   return NextResponse.json({ status: sub.status }, { status: 202 });
 }

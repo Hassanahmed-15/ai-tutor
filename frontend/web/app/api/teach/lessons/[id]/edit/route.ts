@@ -7,6 +7,7 @@ import { progressiveBeats, progressiveSession, replaceProgressiveSession } from 
 import { saveSlidesDoc, slidesDoc } from "@/lib/teach/slides";
 import { rewriteCanvasBoard } from "@/lib/progressiveLectureWorker";
 import { withSpendScope } from "@/lib/spend/scope";
+import { trackWork } from "@/lib/server/inflight";
 import { runSlideChat } from "@/lib/teach/slideChat";
 import { runLessonChat } from "@/lib/teach/lessonChat";
 
@@ -49,7 +50,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const saved = await saveLesson({ ...lesson, edits: [...lesson.edits, { at, sequence: seq, instruction, ok: false, status: "running" as const }].slice(-60) });
   running.add(key);
   const tag = req.headers.get("x-aria-spend")?.slice(0, 80) ?? id;
-  void withSpendScope({ tag, kind: "generation", userId: me.id }, async () => {
+  void trackWork("studio change", withSpendScope({ tag, kind: "generation", userId: me.id }, async () => {
     let ok = false;
     let error: string | undefined;
     try {
@@ -75,7 +76,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         await saveLesson({ ...latest, edits, ...(latest.shareId ? { changedSincePublish: true } : {}) }).catch(() => undefined);
       }
     }
-  });
+  }));
   return NextResponse.json({ lesson: saved, started: { at, sequence: seq } }, { status: 202 });
 }
 
@@ -92,7 +93,7 @@ async function editSlide(req: Request, teacherId: string, id: string, lesson: No
   const history = lesson.edits.filter((e) => e.status !== "running").slice(-4).map((e) => ({ instruction: e.instruction, ...(e.reply ? { reply: e.reply } : {}) }));
   const saved = await saveLesson({ ...lesson, edits: [...lesson.edits, { at, sequence: open, instruction, ok: false, status: "running" as const }].slice(-60) });
   running.add(key);
-  void withSpendScope({ tag: req.headers.get("x-aria-spend")?.slice(0, 80) ?? `teach-${id}`, kind: "generation", userId: teacherId }, async () => {
+  void trackWork("studio change 2", withSpendScope({ tag: req.headers.get("x-aria-spend")?.slice(0, 80) ?? `teach-${id}`, kind: "generation", userId: teacherId }, async () => {
     let ok = false;
     let error: string | undefined;
     let reply: string | undefined;
@@ -114,7 +115,7 @@ async function editSlide(req: Request, teacherId: string, id: string, lesson: No
         await saveLesson({ ...latest, edits }).catch(() => undefined);
       }
     }
-  });
+  }));
   return NextResponse.json({ lesson: saved, started: { at, sequence: open } }, { status: 202 });
 }
 

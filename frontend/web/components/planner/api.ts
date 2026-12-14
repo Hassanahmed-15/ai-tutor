@@ -56,17 +56,43 @@ export const defaultTurn: TurnFn = async (request: PlannerTurnRequest, opts): Pr
   }
 };
 
+/**
+ * A FILE READ IN THE BACKGROUND (app/api/planner/attach GET ?job=): asked every few seconds until it is ready. A long
+ * read used to end in "Aria could not read that file (504)": Azure's gateway closes a request at 240 s (2026-12-13).
+ */
+async function readingDone(job: string): Promise<Attachment> {
+  const started = Date.now();
+  let misses = 0;
+  while (Date.now() - started < 15 * 60_000) {
+    await new Promise((r) => setTimeout(r, 2500));
+    const res = await fetch(`/api/planner/attach?job=${encodeURIComponent(job)}`, { cache: "no-store" }).catch(() => null);
+    // A blip (a replica starting, the connection dropping for a moment) is asked again; many in a row is real.
+    if (!res || res.status >= 500 || res.status === 404) {
+      if (++misses >= 8) throw new Error("Aria lost track of that file. Please try again.");
+      continue;
+    }
+    misses = 0;
+    const body = (await res.json().catch(() => null)) as { status?: string; attachment?: Attachment; error?: string } | null;
+    if (!res.ok) throw new Error(body?.error ?? `Aria could not read that file (${res.status}).`);
+    if (body?.status === "done" && body.attachment) return body.attachment;
+    if (body?.status === "failed") throw new Error(body.error ?? "Aria could not read that file.");
+  }
+  throw new Error("Reading that file took too long. Please try again, or send fewer pages at a time.");
+}
+
 /** A file goes up as form data (XHR, for the upload progress); a phone capture as `{ documentId }`. */
 export const defaultAttach: AttachFn = (input, options) => {
   if (!(input instanceof File) && !isPhotoSet(input)) {
     return fetch("/api/planner/attach", {
       method: "POST",
       headers: { "content-type": "application/json", ...spendHeader() },
-      body: JSON.stringify({ documentId: input.documentId, name: input.name, parse: input.parse, purpose: options?.purpose }),
+      body: JSON.stringify({ documentId: input.documentId, name: input.name, parse: input.parse, purpose: options?.purpose, async: true }),
     }).then(async (res) => {
       if (!res.ok) throw new Error(await errorText(res, `Aria could not read those pages (${res.status}).`));
+      const body = (await res.json()) as Attachment | { job: string };
+      const done = "job" in body ? await readingDone(body.job) : body;
       options?.onProgress?.(1);
-      return (await res.json()) as Attachment;
+      return done;
     });
   }
   return new Promise<Attachment>((resolve, reject) => {
@@ -75,6 +101,7 @@ export const defaultAttach: AttachFn = (input, options) => {
     if (isPhotoSet(input)) for (const f of input.photos) form.append("file", f, f.name);
     else form.append("file", input);
     if (options?.purpose) form.append("purpose", options.purpose);
+    form.append("async", "1");
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/planner/attach");
     for (const [k, v] of Object.entries(spendHeader())) xhr.setRequestHeader(k, v);
@@ -83,7 +110,10 @@ export const defaultAttach: AttachFn = (input, options) => {
     xhr.onload = () => {
       let body: unknown = null;
       try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
-      if (xhr.status >= 200 && xhr.status < 300 && body) {
+      if (xhr.status === 202 && body && typeof (body as { job?: unknown }).job === "string") {
+        // Read in the background (the server answers at once): asked until it is ready.
+        readingDone((body as { job: string }).job).then((a) => { options?.onProgress?.(1); resolve(a); }, reject);
+      } else if (xhr.status >= 200 && xhr.status < 300 && body) {
         options?.onProgress?.(1);
         resolve(body as Attachment);
       } else {

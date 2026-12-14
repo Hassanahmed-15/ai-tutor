@@ -7,6 +7,7 @@ import { loadCanvasImage } from "@/lib/canvas/store";
 import { lessonVoiceKey } from "@/lib/teach/types";
 import type { SlideLine } from "@/lib/teach/slidesRules";
 import { withSpendScope } from "@/lib/spend/scope";
+import { trackWork } from "@/lib/server/inflight";
 
 /**
  * POST /api/teach/slides {title, fidelity, pages: [{image, text, lines, aspect}]} — "Your slides, narrated": the teacher's
@@ -64,9 +65,9 @@ export async function POST(req: Request) {
   };
   await saveSlidesDoc(doc);
   const lesson = await saveLesson({ id, teacherId: me.id, kind: "lesson", title, sessionId: id, ...(voice ? { voice } : {}), slides: { count: pages.length, fidelity }, hidden: [], edits: [], createdAt: now, updatedAt: now });
-  void withSpendScope({ tag: `teach-${id}`, kind: "generation", userId: me.id }, async () => {
+  void trackWork("explain slides", withSpendScope({ tag: `teach-${id}`, kind: "generation", userId: me.id }, async () => {
     const done = await makeSlides(doc, pages.map((p) => p.image)).catch((e) => { console.warn(`[teach-slides] ${id} failed:`, e); return null; });
     if (done) console.log(`[teach-slides] ${id}: ${done.beats.filter(Boolean).length}/${done.pages.length} slides narrated (${fidelity}), $${done.costUsd.toFixed(4)}`);
-  });
+  }));
   return NextResponse.json({ lesson }, { status: 202 });
 }
