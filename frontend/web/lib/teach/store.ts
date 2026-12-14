@@ -1,4 +1,5 @@
 import "server-only";
+import type { VoiceMood } from "@/lib/teachers";
 import { teachContainer } from "@/lib/db/cosmos";
 import { getFile, getJson, putFile, putJson } from "@/lib/capture/store";
 import { applyProgress, type PublishedLesson, type Share, type ShareView, type TeacherProfile, type TeachLesson } from "./types";
@@ -25,12 +26,13 @@ async function read<T extends object>(which: "teach-lessons" | "teach-shares", i
 
 export const teacherProfile = (teacherId: string) => read<TeacherProfile>("teach-lessons", "profile", teacherId);
 
-export async function saveTeacherProfile(teacherId: string, fields: { displayName?: string; school?: string; subject?: string; voice?: TeacherProfile["voice"] | null; lessonVoice?: string; /** null: left their school. */ schoolCode?: string | null }): Promise<TeacherProfile> {
+export async function saveTeacherProfile(teacherId: string, fields: { displayName?: string; school?: string; subject?: string; voice?: TeacherProfile["voice"] | null; lessonVoice?: string; voiceMood?: VoiceMood; /** null: left their school. */ schoolCode?: string | null }): Promise<TeacherProfile> {
   const c = await teachContainer("teach-lessons");
   const now = new Date().toISOString();
   const before = await teacherProfile(teacherId);
   const voice = fields.voice === null ? undefined : fields.voice ?? before?.voice;
   const lessonVoice = fields.lessonVoice ?? before?.lessonVoice;
+  const voiceMood = fields.voiceMood ?? before?.voiceMood;
   const doc: TeacherProfile = {
     id: "profile", teacherId, kind: "profile", displayName: fields.displayName || before?.displayName || "Teacher",
     ...((fields.school ?? before?.school) ? { school: fields.school ?? before?.school } : {}),
@@ -38,6 +40,7 @@ export async function saveTeacherProfile(teacherId: string, fields: { displayNam
     ...(fields.schoolCode === null ? {} : (fields.schoolCode ?? before?.schoolCode) ? { schoolCode: fields.schoolCode ?? before?.schoolCode } : {}),
     ...(voice ? { voice } : {}),
     ...(lessonVoice && !(lessonVoice === "own" && !voice) ? { lessonVoice } : {}),
+    ...(voiceMood && voiceMood !== "normal" ? { voiceMood } : {}),
     createdAt: before?.createdAt ?? now, updatedAt: now,
   };
   await c.items.upsert(doc);

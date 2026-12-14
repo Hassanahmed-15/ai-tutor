@@ -1,3 +1,4 @@
+import { withMood, type VoiceMood } from "../teachers";
 import type { LessonExercise, Marking } from "./exerciseRules";
 import type { StudentQuestion } from "../practice/types";
 import type { AskedInLesson, CheckInLesson, LessonInsightsAi } from "./classRules";
@@ -25,6 +26,8 @@ export type TeacherProfile = {
   voice?: { voiceId: string; key: string; createdAt: string };
   /** The voice their lessons speak in: "own" (their voice), or a teacher key ("aria", "zara", "kai"). */
   lessonVoice?: string;
+  /** The mood their lessons are said in (lib/teachers.ts MOODS); none = "normal". */
+  voiceMood?: VoiceMood;
   createdAt: string;
   updatedAt: string;
 };
@@ -185,8 +188,8 @@ export function cleanRevision(raw: unknown, before: BoardRevision): BoardRevisio
 }
 
 /** The voice key a teacher's next lesson is made in: their own voice when chosen and cloned, else the chosen teacher. */
-export function lessonVoiceKey(p: Pick<TeacherProfile, "voice" | "lessonVoice"> | null | undefined): string | null {
-  if (!p) return null;
-  if (p.lessonVoice === "own") return p.voice?.key ?? null;
-  return p.lessonVoice && /^[a-z]{2,12}$/.test(p.lessonVoice) ? p.lessonVoice : null;
+export function lessonVoiceKey(p: Pick<TeacherProfile, "voice" | "lessonVoice" | "voiceMood"> | null | undefined, /** This lesson's own mood (chosen while making it), over the profile's. */ mood?: string | null): string | null {
+  if (!p) return mood ? withMood(null, mood) : null;
+  const base = p.lessonVoice === "own" ? p.voice?.key ?? null : p.lessonVoice && /^[a-z]{2,12}$/.test(p.lessonVoice) ? p.lessonVoice : null;
+  return withMood(base, mood ?? p.voiceMood ?? "normal");
 }

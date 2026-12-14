@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { caller, markTeacher } from "@/lib/teach/server";
 import { saveTeacherProfile, teacherProfile } from "@/lib/teach/store";
+import { MOODS, type VoiceMood } from "@/lib/teachers";
 
 /** GET/POST /api/teach/profile — the teacher's name as students see it (and school, subject). No profile = not set up yet. */
 export const runtime = "nodejs";
@@ -25,7 +26,9 @@ export async function POST(req: Request) {
   const lessonVoice = str(body?.lessonVoice, 12);
   const voiceOk = !lessonVoice || lessonVoice === "own" || /^[a-z]{2,12}$/.test(lessonVoice);
   if (!voiceOk || (lessonVoice === "own" && !before?.voice)) return NextResponse.json({ error: "Clone your voice first." }, { status: 400 });
+  // The mood their lessons are said in (excited, funny, calm or normal): changes the words and the voice.
+  const voiceMood = MOODS.some((m) => m.key === body?.voiceMood) ? (body!.voiceMood as VoiceMood) : undefined;
   // Setting up Teacher mode makes it a teacher's account: from now on they sign in to the teacher app.
   if (!before) await markTeacher(me.id);
-  return NextResponse.json({ profile: await saveTeacherProfile(me.id, { ...(displayName ? { displayName } : {}), ...(body && "school" in body ? { school: str(body.school, 100) } : {}), ...(body && "subject" in body ? { subject: str(body.subject, 60) } : {}), ...(lessonVoice ? { lessonVoice } : {}) }) });
+  return NextResponse.json({ profile: await saveTeacherProfile(me.id, { ...(displayName ? { displayName } : {}), ...(body && "school" in body ? { school: str(body.school, 100) } : {}), ...(body && "subject" in body ? { subject: str(body.subject, 60) } : {}), ...(lessonVoice ? { lessonVoice } : {}), ...(voiceMood ? { voiceMood } : {}) }) });
 }

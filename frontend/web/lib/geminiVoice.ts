@@ -1,7 +1,7 @@
 import "server-only";
 import { ALWAYS_EXCITED, deliveryFor, DELIVERY_VERSION, type Delivery } from "@/lib/voiceDelivery";
-import { chosenVoiceId, chosenVoiceKey } from "@/lib/voices";
-import { teacherOf } from "@/lib/teachers";
+import { chosenVoiceId, chosenVoiceKey, chosenVoiceMood } from "@/lib/voices";
+import { moodOf, teacherOf, type VoiceMood } from "@/lib/teachers";
 
 /**
  * ARIA'S OWN VOICE: a cloned voice on Gemini 3.8 Flash TTS (owner, 2026-11-12: "just the voice and the
@@ -27,8 +27,9 @@ const CALL_TIMEOUT_MS = 30_000;
  * owner 2026-11-27); Zara and Kai say every line in their own way instead ("cheerful", "calm and firm"), keeping
  * the stress on a board's key term.
  */
-export function teacherStyle(style: string | undefined, key = chosenVoiceKey()): string | undefined {
-  const own = teacherOf(key).delivery;
+export function teacherStyle(style: string | undefined, key = chosenVoiceKey(), mood: VoiceMood = chosenVoiceMood()): string | undefined {
+  // A mood the teacher chose for the lesson (lib/teachers.ts MOODS) sets every line's delivery, over the teacher's own.
+  const own = moodOf(mood).delivery ?? teacherOf(key).delivery;
   if (!own) return style;
   if (!style) return own;
   return style.includes(ALWAYS_EXCITED) ? style.replace(ALWAYS_EXCITED, own) : style;
@@ -45,7 +46,9 @@ export function geminiVoiceId(): string {
 
 /** The voice part of a stored clip's path: the voice and the acting rules it was made under. */
 export function geminiVoiceTag(): string {
-  return `${geminiVoiceId()}-${DELIVERY_VERSION}`;
+  // Each mood's clips are kept apart; the usual voice ("normal") keeps exactly the paths it had.
+  const mood = chosenVoiceMood();
+  return `${geminiVoiceId()}-${DELIVERY_VERSION}${mood === "normal" ? "" : `-${mood}`}`;
 }
 
 /**

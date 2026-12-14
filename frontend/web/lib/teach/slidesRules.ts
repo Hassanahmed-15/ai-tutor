@@ -12,7 +12,7 @@
 import type { Beat } from "../lessonContent";
 
 /** A page's printed line: its text and its box on the page, 0–1 of the page's width and height. */
-export type SlideLine = { t: string; x: number; y: number; w: number; h: number };
+export type SlideLine = { t: string; x: number; y: number; w: number; h: number; /** The deck's running header/footer (runningLines): never taught or marked. */ f?: 1 };
 export type SlidePage = { n: number; image: string; text: string; lines: SlideLine[] };
 
 /** What Aria says about one slide: its sentences, and for some of them the part of the slide each is about. */
@@ -23,7 +23,7 @@ const str = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+
 
 /** Lines handed to the model, numbered, with their boxes rounded (so it can point at exact places). */
 export function linesForModel(lines: SlideLine[]): string {
-  return lines.slice(0, 80).map((l, i) => `L${i + 1} [${[l.x, l.y, l.w, l.h].map((v) => v.toFixed(3)).join(",")}] ${l.t.slice(0, 160)}`).join("\n");
+  return lines.slice(0, 80).map((l, i) => `L${i + 1} [${[l.x, l.y, l.w, l.h].map((v) => v.toFixed(3)).join(",")}] ${isFurniture(l) ? "(page furniture: never mention or point at) " : ""}${l.t.slice(0, 160)}`).join("\n");
 }
 
 /**
@@ -49,6 +49,8 @@ export function cleanNarration(raw: unknown, lines: SlideLine[], fallbackTitle: 
     if (s < 0) continue;
     let box: { x: number; y: number; w: number; h: number } | null = null;
     const ids = Array.isArray(x.lines) ? x.lines.map((n) => Math.round(Number(n)) - 1).filter((i) => i >= 0 && i < lines.length) : [];
+    // A part that is only the page's furniture (the footer with the course name and slide number) is never pointed at.
+    if (ids.length && ids.every((i) => isFurniture(lines[i]))) continue;
     if (ids.length) {
       const ls = ids.map((i) => lines[i]);
       const x0 = Math.min(...ls.map((l) => l.x)), y0 = Math.min(...ls.map((l) => l.y));
@@ -91,10 +93,38 @@ export function exactRegion(b: Box, lines: SlideLine[]): { box: Box; lines: Box[
  * never revealed or marked.
  */
 export function isFurniture(l: SlideLine): boolean {
+  if (l.f) return true;
   const t = l.t.trim();
-  if (/^\d{1,4}$/.test(t)) return true;
+  // A slide or page number: "3 / 23", "3 of 23", "Slide 3", "Page 3" anywhere; a lone number only at the page's edge
+  // (in the middle it is content — a table's index, a step number).
+  if (/^(?:(?:slide|page|p\.)\s*)?\d{1,4}\s*(?:\/|of)\s*\d{1,4}$|^(?:slide|page)\s+\d{1,4}$/i.test(t)) return true;
+  if (/^\d{1,4}$/.test(t) && atEdge(l)) return true;
   if (/(©|\bcopyright\b|\ball rights reserved\b|\bisbn\b|\b97[89][-‐ ]?\d[-‐\d ]{8,}|\bwww\.|https?:\/\/|\bmore information\b|\buniversity press\b|\bin this web service\b|^excerpt$)/i.test(t)) return true;
   return false;
+}
+
+/** In the page's top or bottom band, where running headers, footers and page numbers sit. */
+const atEdge = (l: SlideLine) => { const c = l.y + l.h / 2; return c < 0.1 || c > 0.9; };
+
+/**
+ * THE DECK'S RUNNING HEADER AND FOOTER (owner 2026-12-14, a lecture deck's footer "Data Structures and Algorithms ·
+ * Hashing · 3 / 23" was marked and pointed at as if it were taught): a line in the bottom band — or a small line in the
+ * top band (not a slide's title) — printed on many slides of the deck (its numbers aside) is the deck's furniture.
+ * Returns every page's lines with those marked `f`. Pure: the same deck, the same marks.
+ */
+export function runningLines(pages: Array<{ lines: SlideLine[] }>): SlideLine[][] {
+  const band = (l: SlideLine) => { const c = l.y + l.h / 2; return c > 0.88 ? "foot" : c < 0.12 && l.h < 0.045 ? "head" : null; };
+  const keyOf = (l: SlideLine) => { const b = band(l); const t = l.t.toLowerCase().replace(/\d+/g, "#").replace(/\s+/g, " ").trim(); return b && t ? `${b}|${t}` : null; };
+  const seen = new Map<string, number>();
+  for (const p of pages) for (const k of new Set(p.lines.map(keyOf).filter(Boolean) as string[])) seen.set(k, (seen.get(k) ?? 0) + 1);
+  const need = Math.max(3, Math.ceil(pages.length * 0.4));
+  return pages.map((p) => p.lines.map((l) => { const k = keyOf(l); return k && (seen.get(k) ?? 0) >= need ? { ...l, f: 1 as const } : l; }));
+}
+
+/** A box that holds printed lines, every one of them the page's furniture (a part that is only the footer). */
+export function onlyFurniture(b: { x: number; y: number; w: number; h: number }, lines: SlideLine[]): boolean {
+  const ls = lines.filter((l) => inside(b, l));
+  return ls.length > 0 && ls.every(isFurniture);
 }
 
 const STOP = new Set("the and for are but not you your with this that these those from into onto then than they them their there here what when where which while who whom whose why how have has had was were will would can could should may might must our ours its it's also just very more most some such only each both all any about over under after before again because so as at by in of on or to up is be been being do does did a an we us let lets one two three".split(" "));
@@ -124,6 +154,7 @@ export function revealOf(narration: SlideNarration, lines: SlideLine[], /** Line
   const box = (b: Box, s: number) => ({ x: round(b.x), y: round(b.y), w: round(Math.min(b.w, 1 - b.x)), h: round(Math.min(b.h, 1 - b.y)), s: Math.max(0, Math.min(n - 1, s)) });
   const furniture = lines.filter(isFurniture);
   const body = lines.filter((l) => !isFurniture(l));
+  narration = { ...narration, regions: narration.regions.filter((r) => !onlyFurniture(r.box, lines)) };
   const said = narration.sentences.map(meaningWords);
   // The sentence a set of printed words belongs to: the model's, unless another uses clearly more of them.
   const sentenceFor = (words: Set<string>, given: number) => {
@@ -191,7 +222,8 @@ export function slideBeat(opts: { lessonId: string; n: number; /** Its place in 
   const { n, narration } = opts;
   const at = opts.position ?? n;
   // The tutor points at the exact printed lines too (exactRegion), not the model's rough box.
-  const parts = narration.regions.map((g0, i) => {
+  const regions = narration.regions.filter((g) => !onlyFurniture(g.box, opts.lines ?? []));
+  const parts = regions.map((g0, i) => {
     const g = { ...g0, box: exactRegion(g0.box, opts.lines ?? []).box };
     return {
       id: `r${i + 1}`, name: g.name, s: g.s,
@@ -223,7 +255,7 @@ export function slideBeat(opts: { lessonId: string; n: number; /** Its place in 
     stepLabel: `${at} · ${narration.title}`,
     slideKind: at === 1 ? "intro" : at === opts.total ? "recap" : "definition",
     teacherMove: `Explain slide ${at} as the teacher made it.`,
-    points: narration.regions.map((g) => g.name).slice(0, 5),
+    points: regions.map((g) => g.name).slice(0, 5),
     keyClaims: narration.sentences.slice(0, 3),
     draw: { caption: narration.title, ops: [{ kind: "canvasBoard", spec, at: 0, endAt: 1 }] },
   } as unknown as Beat;

@@ -9,6 +9,8 @@
 import { useEffect, useRef, useState } from "react";
 import { FileUp, Loader2, Presentation, X } from "lucide-react";
 import type { SlideLine } from "@/lib/teach/slidesRules";
+import type { VoiceMood } from "@/lib/teachers";
+import { MoodPicker } from "./MoodPicker";
 
 type Page = { image: string; text: string; lines: SlideLine[]; aspect: number };
 const WIDTH = 1600;
@@ -79,10 +81,11 @@ async function photoPages(files: File[]): Promise<Page[]> {
 }
 
 /** `initialFile`: a file the teacher already chose (the teacher app's composer): read at once. */
-export function SlidesDialog({ onClose, initialFile }: { onClose: () => void; initialFile?: File }) {
+export function SlidesDialog({ onClose, initialFile, defaultMood = "normal" }: { onClose: () => void; initialFile?: File; /** The mood in the teacher's voice settings; this lesson can have its own. */ defaultMood?: VoiceMood }) {
   const [pages, setPages] = useState<Page[] | null>(null);
   const [title, setTitle] = useState("");
   const [fidelity, setFidelity] = useState<"strict" | "reference">("strict");
+  const [mood, setMood] = useState<VoiceMood>(defaultMood);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cut, setCut] = useState(0);
@@ -142,7 +145,7 @@ export function SlidesDialog({ onClose, initialFile }: { onClose: () => void; in
         id = (await post("/api/teach/slides/pages", { ...(id ? { id } : {}), pages: batch })).id;
       }
       setBusy("Starting your lesson…");
-      const d = await post("/api/teach/slides", { id, title, fidelity, pages: pages.map(({ text, lines, aspect }) => ({ text, lines, aspect })) }, 1);
+      const d = await post("/api/teach/slides", { id, title, fidelity, mood, pages: pages.map(({ text, lines, aspect }) => ({ text, lines, aspect })) }, 1);
       window.location.assign(`/teach/lesson/${encodeURIComponent(d.lesson.id)}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Your slides could not be sent.");
@@ -182,6 +185,7 @@ export function SlidesDialog({ onClose, initialFile }: { onClose: () => void; in
               <button type="button" role="radio" aria-checked={fidelity === "strict"} onClick={() => setFidelity("strict")} className={radio(fidelity === "strict")}><span className="text-[0.9rem] font-semibold">Only what is on my slides</span></button>
               <button type="button" role="radio" aria-checked={fidelity === "reference"} onClick={() => setFidelity("reference")} className={radio(fidelity === "reference")}><span className="text-[0.9rem] font-semibold">Aria may add examples</span></button>
             </div>
+            <div className="mt-3"><MoodPicker value={mood} onChange={setMood} disabled={Boolean(busy)} label="Voice mood" /></div>
             <div className="mt-5 flex gap-2">
               <button type="button" onClick={() => void make()} disabled={Boolean(busy) || !title.trim()} className="flex-1 rounded-full bg-[var(--accent)] py-3 text-[0.98rem] font-semibold text-[var(--accent-on)] disabled:opacity-50" data-slides-make="">{busy ?? "Make the lesson"}</button>            </div>
           </>

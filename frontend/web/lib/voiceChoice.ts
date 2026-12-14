@@ -14,7 +14,8 @@ let forcedName: string | null = null;
 /** `name`: who that voice is, when it is a teacher's own cloned voice ("v-<id>"), so the lesson names them, not Aria. */
 export function forceVoice(key: string | null, name?: string | null): void {
   forced = key;
-  forcedName = key && /^v-[a-z0-9]{6,21}$/.test(key) && name?.trim() ? name.trim().slice(0, 60) : null;
+  // (A mood may ride on the key, "v-<id>+funny": lib/teachers.ts.)
+  forcedName = key && /^v-[a-z0-9]{6,21}(\+[a-z]+)?$/.test(key) && name?.trim() ? name.trim().slice(0, 60) : null;
 }
 
 /**

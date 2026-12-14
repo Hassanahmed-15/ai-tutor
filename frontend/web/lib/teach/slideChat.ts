@@ -7,7 +7,7 @@ import { plainPng } from "@/lib/canvas/boardImages";
 import { costFor, priceFor } from "@/lib/modelPricing";
 import { plannerClient, plannerModel } from "@/lib/planner/server";
 import { getLesson, saveLesson } from "./store";
-import { contextFor, ensureChanges, mapDeck, narrateSlide, saveSlidesDoc, slideBoard, slideImageName, slidesDoc, type SlidesDoc } from "./slides";
+import { contextFor, deckLines, ensureChanges, mapDeck, narrateSlide, saveSlidesDoc, slideBoard, slideImageName, slidesDoc, type SlidesDoc } from "./slides";
 import { cleanChatPlan, cropToAspect, deckForChat, hiddenAfterInsert, hiddenAfterMove, moved, templateSlide, type SlideChatPlan, type SlideNarration } from "./slidesRules";
 
 /**
@@ -181,7 +181,8 @@ export async function runSlideChat(teacherId: string, lessonId: string, instruct
     const prevJpeg = place.buildsOn && i > 0 ? await loadCanvasImage(teacherId, doc.pages[i - 1].image).catch(() => null) : null;
     const jpeg = await loadCanvasImage(teacherId, page.image);
     if (!jpeg) throw new Error(`Slide ${i + 1}'s picture could not be found.`);
-    const made = await narrateSlide(page, {
+    const made = await narrateSlide({ ...page, lines: deckLines(doc, i) }, {
+      voice: doc.voice ?? null,
       title: doc.title, n: i + 1, total: doc.pages.length, prevTitle: doc.narrations[i - 1]?.title, prevText: doc.pages[i - 1]?.text, nextText: doc.pages[i + 1]?.text,
       deck: place.text, ...(prevSaid ? { prevSaid } : {}), ...(prevJpeg ? { prevImageDataUrl: `data:image/jpeg;base64,${prevJpeg.toString("base64")}` } : {}),
       fidelity: doc.fidelity, imageDataUrl: `data:image/jpeg;base64,${jpeg.toString("base64")}`,

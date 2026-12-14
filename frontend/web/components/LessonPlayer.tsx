@@ -101,6 +101,9 @@ import { boardExpectsText, clearTextStart, leadFromNow, logSentenceCue, logSente
 import { isDetourBeat } from "@/lib/lectureDetours";
 import type { HeardSentence } from "./canvas/MarkerWriter";
 
+/** The 3D tutor beside the board, paused on the live site (owner 2026-12-14); NEXT_PUBLIC_LESSON_AVATAR=on brings it back. */
+const LESSON_AVATAR_ON = process.env.NEXT_PUBLIC_LESSON_AVATAR === "on";
+
 // Client mirror of the server's REALTIME_TUTOR_ENABLED flag — gates the "Talk to tutor" button.
 const REALTIME_TUTOR_ENABLED = process.env.NEXT_PUBLIC_REALTIME_TUTOR_ENABLED === "1";
 /**
@@ -3639,6 +3642,12 @@ export function LessonPlayer({
    * a new key ("aria.avatarShown"), so an old "off" from the October experiments ("aria.avatar") no
    * longer hides her for good.
    */
+  /*
+   * PAUSED (owner, 2026-12-14: "hide the avatar from the live site for a while — don't remove the code"): the tutor is
+   * not shown, its dock buttons are gone and its 3D models are not downloaded, unless the build sets
+   * NEXT_PUBLIC_LESSON_AVATAR=on. Everything below is kept as it was for when it comes back.
+   */
+  const avatarAllowed = LESSON_AVATAR_ON;
   const [avatarOn, setAvatarOn] = useState(true);
   const [avatarFlies, setAvatarFlies] = useState(true);
   const [avatarLook, setAvatarLook] = useState<AvatarLook>("tutor");
@@ -3655,7 +3664,7 @@ export function LessonPlayer({
       look = saved === "real" || saved === "dot" ? saved : "tutor";
     } catch { /* defaults */ }
     const who = tutorFor(voiceChoice());
-    if (look === "tutor") preloadTutor(who);
+    if (look === "tutor" && LESSON_AVATAR_ON) preloadTutor(who);
     queueMicrotask(() => {
       if (!remembered) setAvatarOn(false);
       if (!flies) setAvatarFlies(false);
@@ -3672,7 +3681,7 @@ export function LessonPlayer({
     return !on;
   });
   const avatarState: AvatarState = avatarStateFor(voicePhase, speaking || tutor.speaking);
-  const showAvatar = avatarOn && !avatarUnavailable && !adhd;
+  const showAvatar = avatarAllowed && avatarOn && !avatarUnavailable && !adhd;
   /*
    * HER FACE NEVER COVERS A QUESTION (components/avatar/BoardAvatar.tsx): beside the questions panel
    * while it is open, and a small picture in the board's corner while a question — a checkpoint, a
@@ -4363,7 +4372,7 @@ export function LessonPlayer({
           askOpen={askOpen}
           onToggleAsk={!chatInDock && !sidePanelAlways ? () => setAskOpen((open) => !open) : undefined}
           avatarOn={showAvatar}
-          onToggleAvatar={!avatarUnavailable && !adhd ? toggleAvatar : undefined}
+          onToggleAvatar={avatarAllowed && !avatarUnavailable && !adhd ? toggleAvatar : undefined}
           avatarFlies={avatarFlies}
           onToggleAvatarFlies={showAvatar && avatarLook !== "real" ? toggleAvatarFlies : undefined}
           micOn={tutor.status === "live" && !tutor.muted}

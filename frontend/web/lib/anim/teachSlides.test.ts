@@ -186,3 +186,41 @@ test("studio chat: a title-only new slide is never made — Aria asks what goes 
   const ask = r.cleanChatPlan({ reply: "Should I add one slide for each of the 4 recap topics?", ops: [] }, 6)!;
   assert.deepEqual(ask.ops, []);
 });
+
+test("a deck's running footer (owner 2026-12-14, 'Data Structures and Algorithms · Hashing · 3 / 23'): never marked, never pointed at; a table's index in the middle is content", async () => {
+  const { runningLines, onlyFurniture } = await import("../teach/slidesRules");
+  const foot = (n: number) => [
+    { t: "Data Structures and Algorithms", x: 0.073, y: 0.966, w: 0.187, h: 0.029 },
+    { t: "Hashing", x: 0.477, y: 0.966, w: 0.047, h: 0.029 },
+    { t: `${n} / 23`, x: 0.956, y: 0.966, w: 0.033, h: 0.029 },
+  ];
+  const pages = [1, 2, 3, 4].map((n) => ({ lines: [
+    { t: n === 1 ? "Hashing" : `Slide topic ${n}`, x: 0.02, y: 0.023, w: 0.3, h: 0.084 },
+    { t: "Insert 49 → cell 9 taken!", x: 0.085, y: 0.45, w: 0.293, h: 0.059 },
+    { t: "3", x: 0.674, y: 0.414, w: 0.009, h: 0.039 },
+    ...foot(n),
+  ] }));
+  const marked = runningLines(pages);
+  for (const p of marked) {
+    assert.ok(p.slice(3).every(isFurniture), "the footer is furniture on every slide");
+    assert.ok(!isFurniture(p[0]) && !isFurniture(p[1]), "the title and the body are not");
+    assert.ok(!isFurniture(p[2]), "a lone number in the middle (a table's index) is content");
+  }
+  assert.ok(isFurniture({ t: "7 / 23", x: 0.9, y: 0.5, w: 0.03, h: 0.03 }), "'n / N' is a slide number anywhere");
+  // The model's "course footer" part is dropped: not revealed on a sentence, not pointed at.
+  const L = marked[1];
+  const footerBox = { x: 0.065, y: 0.958, w: 0.931, h: 0.042 };
+  assert.ok(onlyFurniture(footerBox, L));
+  const narration = { title: "A collision", sentences: ["Here two keys want the same cell.", "And that is our footer."], regions: [
+    { s: 0, name: "collision", box: { x: 0.08, y: 0.44, w: 0.3, h: 0.07 } },
+    { s: 1, name: "course footer and slide number", box: footerBox },
+  ] };
+  const parts = revealOf(narration, L);
+  assert.ok(parts.filter((p) => p.y > 0.95).every((p) => p.s === -1), "footer shown from the start, never marked");
+  const beat = slideBeat({ lessonId: "x", n: 2, total: 4, imageUrl: "/i", narration, pageText: "", aspect: 16 / 9, lines: L }) as unknown as { draw: { ops: Array<{ spec: { stage: { parts: Array<{ name: string }> }; cues: unknown[] } }> } };
+  assert.deepEqual(beat.draw.ops[0].spec.stage.parts.map((p) => p.name), ["collision"], "the tutor never points at the footer");
+  // The model is told, and a part it gives by the footer's line numbers is thrown away.
+  assert.match(linesForModel(L).split("\n")[3], /page furniture/);
+  const clean = cleanNarration({ title: "t", sentences: ["a", "b b"], regions: [{ s: 1, name: "footer", lines: [4, 5, 6] }] }, L, "t");
+  assert.equal(clean?.regions.length, 0);
+});

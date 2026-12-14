@@ -60,9 +60,69 @@ export function teacherOf(key: string | null | undefined): Teacher {
   return TEACHERS.find((t) => t.key === key) ?? TEACHERS[0];
 }
 
-/** The script writer's instruction for this teacher, or "" (Aria, or no choice). */
+/**
+ * A VOICE'S MOOD (Teacher mode, owner 2026-12-14: "let teachers change their voice's tone — excited, funny, calm or
+ * normal — and it must actually make a difference in the lecture"). A mood changes BOTH the words (the script writer
+ * and the slides narrator are given its line) and how they are said (the cloned voice's delivery). It rides on the
+ * voice key as "<voice>+<mood>" (e.g. "v-ab12cd34+funny"), so it goes wherever the voice goes — the build, the slides,
+ * the student's link, the cached clips (lib/geminiVoice.ts keeps each mood's clips apart). "normal" is the voice as it
+ * always was: no suffix, no new clips. Delivery words are ones already checked on the clone to add no words of their
+ * own (lib/voiceDelivery.ts: "friendly" once did).
+ */
+export type VoiceMood = "normal" | "excited" | "funny" | "calm";
+export type MoodInfo = { key: VoiceMood; label: string; hint: string; /** The cloned voice's delivery for every line. */ delivery?: string; /** For the script writer. */ style: string };
+
+export const MOODS: MoodInfo[] = [
+  { key: "normal", label: "Normal", hint: "Your usual voice", style: "" },
+  {
+    key: "excited",
+    label: "Excited",
+    hint: "High energy, thrilled by the topic",
+    delivery: "excited, upbeat, amazed",
+    style:
+      "THE TEACHER'S MOOD FOR THIS LESSON IS EXCITED — the class must HEAR it on every board/slide. Open each one with energy, say at least once why the idea is amazing, clever or surprising, and use one or two short exclamations (\"Here's the best part!\", \"Look at this!\", \"This is so clever!\"). Short punchy sentences. Every fact, term, step, number and check stays exactly as it must be taught; excitement never replaces an explanation.",
+  },
+  {
+    key: "funny",
+    label: "Funny",
+    hint: "Light jokes and playful examples",
+    delivery: "playful, cheerful",
+    style:
+      "THE TEACHER'S MOOD FOR THIS LESSON IS FUNNY — the class must HEAR it on every board/slide. Each one gets ONE short, kind, classroom-appropriate joke, pun or funny comparison about the idea itself, said in its own sentence so it lands (never about a student, never sarcastic, never a pop-culture reference a student might not know), and prefer playful everyday examples. The joke is extra: every fact, term, step, number and check stays exactly as it must be taught, and a joke never replaces an explanation.",
+  },
+  {
+    key: "calm",
+    label: "Calm",
+    hint: "Slow, gentle and reassuring",
+    delivery: "calm, warm",
+    style:
+      "THE TEACHER'S MOOD FOR THIS LESSON IS CALM — the class must HEAR it on every board/slide. Speak gently and slowly, one idea at a time, in short simple sentences; no exclamations, no hype, no rush. Each one includes one reassuring sentence (\"Take your time with this.\", \"Don't worry, this part is easier than it looks.\", \"Let's go through it slowly.\"). Every fact, term, step, number and check stays exactly as it must be taught.",
+  },
+];
+
+export function moodOf(key: string | null | undefined): MoodInfo {
+  return MOODS.find((m) => m.key === key) ?? MOODS[0];
+}
+
+/** A voice key and its mood: "v-ab12+funny" → { base: "v-ab12", mood: "funny" }; no mood → "normal". */
+export function splitVoiceKey(key: string | null | undefined): { base: string; mood: VoiceMood } {
+  const k = String(key ?? "").trim().toLowerCase();
+  const m = /^(.*)\+(excited|funny|calm|normal)$/.exec(k);
+  return m ? { base: m[1], mood: m[2] as VoiceMood } : { base: k, mood: "normal" };
+}
+
+/** The voice key with this mood ("normal" or no mood: the key as it is; no voice: Aria's). */
+export function withMood(key: string | null | undefined, mood: string | null | undefined): string | null {
+  const { base } = splitVoiceKey(key);
+  const m = moodOf(mood).key;
+  if (m === "normal") return base || null;
+  return `${base || "aria"}+${m}`;
+}
+
+/** The script writer's instruction for this teacher and mood, or "" (Aria in her usual mood, or no choice). */
 export function teacherStyleLine(key: string | null | undefined): string {
-  return teacherOf(key).style;
+  const { base, mood } = splitVoiceKey(key);
+  return [teacherOf(base).style, moodOf(mood).style].filter(Boolean).join("\n");
 }
 
 /** The planning card's last question (lib/teachingQuestions.ts shape), the remembered teacher first. */

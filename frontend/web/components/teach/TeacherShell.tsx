@@ -18,6 +18,8 @@ import { setTeachBuild } from "@/lib/teach/handoff";
 import { lessonVoiceKey, type TeacherProfile, type TeachLesson } from "@/lib/teach/types";
 import { VoiceCloneDialog } from "./VoiceCloneDialog";
 import { SlidesDialog } from "./SlidesDialog";
+import { MoodPicker } from "./MoodPicker";
+import { moodOf, type VoiceMood } from "@/lib/teachers";
 import { teacherTurn } from "./teacherTurn";
 import { cx } from "./ui";
 
@@ -59,6 +61,8 @@ export function TeacherShell({ active, children }: { active: Section; children: 
   const [lessons, setLessons] = useState<LessonRow[] | null>(null);
   const [plan, setPlan] = useState<(PlanInput & { key: number }) | null>(null);
   const [slides, setSlides] = useState<{ file?: File } | null>(null);
+  // This lesson's mood (owner 2026-12-14): the voice settings' mood until the teacher picks another while planning.
+  const [planMood, setPlanMood] = useState<VoiceMood | null>(null);
   const [cloning, setCloning] = useState(false);
   const [menu, setMenu] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -81,7 +85,7 @@ export function TeacherShell({ active, children }: { active: Section; children: 
     } catch { /* nothing waiting */ }
   }, [profile]);
 
-  const startPlan = useCallback((p: PlanInput) => { setMenu(false); setPlan({ ...p, key: Date.now() }); }, []);
+  const startPlan = useCallback((p: PlanInput) => { setMenu(false); setPlanMood(null); setPlan({ ...p, key: Date.now() }); }, []);
   const studentView = () => { try { window.sessionStorage.setItem("aria.asStudent", "1"); } catch { /* the link still goes */ } window.location.assign("/"); };
 
   if (profile === undefined) return <div className="grid h-[100dvh] place-items-center bg-[var(--page)]"><Loader2 className="animate-spin text-[var(--text-muted)]" aria-label="Loading" /></div>;
@@ -151,7 +155,11 @@ export function TeacherShell({ active, children }: { active: Section; children: 
           </div>
           {error && <p role="alert" className="px-4 py-2 text-[0.9rem] text-[var(--danger)]">{error}</p>}
           {plan ? (
-            <div className="teach-ui-off min-h-0 flex-1">
+            <div className="teach-ui-off flex min-h-0 flex-1 flex-col">
+              <div className="teach-ui border-b border-[var(--border)] px-4 py-2" data-teach-plan-mood="">
+                <MoodPicker size="sm" label="Voice mood for this lesson" value={planMood ?? moodOf(profile?.voiceMood).key} onChange={setPlanMood} />
+              </div>
+              <div className="min-h-0 flex-1">
               <ChatPlanner
                 key={plan.key}
                 mode="lesson"
@@ -164,14 +172,15 @@ export function TeacherShell({ active, children }: { active: Section; children: 
                 initialAttachment={plan.attachment}
                 learner={(learner as { learner?: unknown } | null)?.learner ?? undefined}
                 onExit={() => setPlan(null)}
-                onReady={(result) => { setTeachBuild(result, lessonVoiceKey(profile)); window.location.assign("/teach/build"); }}
+                onReady={(result) => { setTeachBuild(result, lessonVoiceKey(profile, planMood)); window.location.assign("/teach/build"); }}
               />
+              </div>
             </div>
           ) : (
             <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
           )}
         </main>
-        {slides && <SlidesDialog initialFile={slides.file} onClose={() => setSlides(null)} />}
+        {slides && <SlidesDialog initialFile={slides.file} defaultMood={moodOf(profile?.voiceMood).key} onClose={() => setSlides(null)} />}
         {cloning && <VoiceCloneDialog onClose={() => setCloning(false)} onDone={(p) => { setProfile(p); setCloning(false); }} />}
       </div>
     </TeacherCtx.Provider>
@@ -268,7 +277,8 @@ function VoiceControl({ profile, onChange, onRecord }: { profile: TeacherProfile
   };
   // One line until opened (owner 2026-12-12: the sidebar was too much for a new teacher).
   const [open, setOpen] = useState(false);
-  const name = current === "own" ? "My own voice" : (voices.find((v) => v.key === current)?.label ?? "Aria");
+  const mood = moodOf(profile.voiceMood);
+  const name = `${current === "own" ? "My own voice" : (voices.find((v) => v.key === current)?.label ?? "Aria")}${mood.key === "normal" ? "" : ` · ${mood.label}`}`;
   if (!open) {
     return (
       <button type="button" onClick={() => setOpen(true)} className="flex w-full items-center gap-2 rounded-2xl bg-[var(--page)] px-3 py-2.5 text-left text-[0.84rem] hover:bg-[var(--surface-2)]" data-teach-voice-card="" aria-expanded="false">
@@ -285,6 +295,7 @@ function VoiceControl({ profile, onChange, onRecord }: { profile: TeacherProfile
         {profile.voice && <option value="own">My own voice</option>}
         {(voices.length ? voices : [{ key: "aria", label: "Aria", hint: "" }]).map((v) => <option key={v.key} value={v.key}>{v.label}{v.hint ? ` (${v.hint})` : ""}</option>)}
       </select>
+      <div className="mt-2"><MoodPicker size="sm" value={mood.key} disabled={busy} onChange={(m) => void post("/api/teach/profile", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ voiceMood: m }) })} /></div>
       <div className="mt-1.5 flex items-center gap-2 text-[0.78rem]">
         <button type="button" onClick={onRecord} disabled={busy} className="font-semibold text-[var(--accent)] hover:underline" data-teach-voice-record="">{profile.voice ? "Record again" : "Record my voice"}</button>
         {profile.voice && <button type="button" onClick={() => void post("/api/teach/voice", { method: "DELETE" })} disabled={busy} className="text-[var(--text-muted)] hover:underline">Stop using it</button>}

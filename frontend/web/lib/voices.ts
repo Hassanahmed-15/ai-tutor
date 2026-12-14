@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { TEACHERS } from "./teachers";
+import { splitVoiceKey, TEACHERS, type VoiceMood } from "./teachers";
 
 /**
  * ARIA'S VOICES (owner 2026-11-28: "clone them and add in settings if someone wants to change the voice"). Each is
@@ -25,10 +25,10 @@ export function voiceCatalog(env: Record<string, string | undefined> = process.e
   return out;
 }
 
-/** A voice key from a request: short, lower case; anything else is no choice. */
+/** A voice key from a request: short, lower case, perhaps with a mood ("+funny", lib/teachers.ts); else no choice. */
 export function cleanVoiceKey(v: unknown): string | undefined {
   const s = String(v ?? "").trim().toLowerCase();
-  return /^[a-z0-9-]{1,24}$/.test(s) ? s : undefined;
+  return /^[a-z0-9-]{1,24}(\+(excited|funny|calm|normal))?$/.test(s) ? s : undefined;
 }
 
 const scope = new AsyncLocalStorage<string>();
@@ -50,9 +50,14 @@ export function customVoiceKey(voiceId: string): string | null {
 
 /** The voice chosen for this request or task: a known key (or a teacher's own voice), else "aria". */
 export function chosenVoiceKey(env: Record<string, string | undefined> = process.env): string {
-  const k = scope.getStore();
+  const k = splitVoiceKey(scope.getStore()).base;
   if (k && CUSTOM_VOICE_KEY.test(k)) return k;
   return k && voiceCatalog(env).some((v) => v.key === k) ? k : "aria";
+}
+
+/** The mood chosen with the voice for this request or task ("normal" when none). */
+export function chosenVoiceMood(): VoiceMood {
+  return splitVoiceKey(scope.getStore()).mood;
 }
 
 /** The Gemini voice id for this request or task. */

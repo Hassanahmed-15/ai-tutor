@@ -26,7 +26,7 @@ export async function POST(req: Request) {
   if (!me) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
   const profile = await teacherProfile(me.id);
   if (!profile) return NextResponse.json({ error: "Set up Teacher mode first." }, { status: 409 });
-  const body = (await req.json().catch(() => null)) as { id?: unknown; title?: unknown; fidelity?: unknown; pages?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as { id?: unknown; title?: unknown; fidelity?: unknown; mood?: unknown; pages?: unknown } | null;
   // SENT AHEAD (POST /api/teach/slides/pages): the pictures are already kept under this deck's id, a few at a time — a
   // big deck in one request broke on the way (owner 2026-12-12). Each page here then carries only its words and places.
   const sentAhead = typeof body?.id === "string" && /^sl-[0-9a-f]{24}$/.test(body.id) ? body.id : null;
@@ -55,7 +55,8 @@ export async function POST(req: Request) {
   const now = new Date().toISOString();
   // The slides are kept as they are, in the teacher's picture store (served to students through their link).
   const names = sentAhead ? pages.map((p) => slideImageName(id, p.n)) : await Promise.all(pages.map((p) => keepSlideImage(me.id, id, p.n, p.image)));
-  const voice = lessonVoiceKey(profile) ?? undefined;
+  // The mood the teacher picked for this lesson (Narrate my slides), else the one in their voice settings.
+  const voice = lessonVoiceKey(profile, typeof body?.mood === "string" ? body.mood : null) ?? undefined;
   const doc: SlidesDoc = {
     id, teacherId: me.id, title, fidelity, ...(voice ? { voice } : {}), status: "making",
     pages: pages.map((p, i) => ({ n: p.n, aspect: p.aspect, image: names[i], text: p.text, lines: p.lines })),
